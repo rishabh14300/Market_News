@@ -6,7 +6,7 @@ Sends you on Telegram:
 |---|---|
 | **08:45 AM** daily | 🌅 Morning brief: overnight US/global cues, crypto, gold/silver, **Nifty / Bank Nifty F&O outlook**, stocks that may go up / down, key pivot levels |
 | **07:30 PM** daily | 🌆 Evening brief: how India closed and why, F&O setup for tomorrow, US session preview |
-| **Every 30 min** | 🚨 Instant alert **only** if something big happens (RBI/Fed, SEBI F&O rules, war/geopolitical shock, crash, big crypto hack, or a big price move such as Nifty ±1.2%, Bitcoin ±4%, Silver ±2.5%) |
+| **Every 10 min** | 🚨 Instant alert **only** if something big happens (RBI/Fed, SEBI F&O rules, war/geopolitical shock, crash, big crypto hack, or a big price move such as Nifty ±1.2%, Bitcoin ±4%, Silver ±2.5%) |
 
 Covers: 🇮🇳 Nifty, Bank Nifty, Fin Nifty, Sensex, India VIX, USD/INR · 🇺🇸 S&P 500, Nasdaq, Dow, VIX · ₿ Bitcoin, Ethereum · 🥇 Gold, Silver, Brent crude.
 
@@ -73,9 +73,9 @@ After that it runs on its own; your PC doesn't need to be on.
 - `SYMBOLS`: tracked indices and assets, plus the % move that triggers an instant alert (`alert`)
 - `URGENT_KEYWORDS`: what counts as possibly urgent news
 - `MAX_ALERTS_PER_DAY`: caps alert spam (default 8)
-- Times: the `cron` lines in `.github/workflows/market-bot.yml` (UTC; IST = UTC + 5:30)
+- Times: the `cron` lines in `.github/workflows/market-bot.yml` (IST, using timezone: Asia/Kolkata)
 
 ## Notes
-- GitHub's scheduler can start runs 5–15 minutes late, so alerts arrive within roughly 30–45 minutes of the news.
+- GitHub's scheduler can start runs 5–15 minutes late, so alerts arrive within roughly 10–25 minutes of the news.
 - Some news sites block automated requests now and then; the bot skips any feed that fails and uses the rest.
 - ⚠️ This is an automated news summary, **not investment advice**. F&O is high risk; always verify before trading.

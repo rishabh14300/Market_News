@@ -2,10 +2,13 @@ name: Market News Bot
 
 on:
   schedule:
-    # GitHub cron is in UTC. IST = UTC + 5:30. GitHub may start runs 5-15 min late.
-    - cron: "15 3 * * *"     # 08:45 IST  -> morning brief
-    - cron: "0 14 * * *"     # 19:30 IST  -> evening brief
-    - cron: "*/30 * * * *"   # every 30 min -> breaking-news check
+    # Schedules use IST explicitly. GitHub Actions may delay scheduled runs.
+    - cron: "45 8 * * *"     # 08:45 IST -> morning brief
+      timezone: Asia/Kolkata
+    - cron: "30 19 * * *"    # 19:30 IST -> evening brief
+      timezone: Asia/Kolkata
+    - cron: "*/10 * * * *"   # every 10 min -> breaking-news check
+      timezone: Asia/Kolkata
   workflow_dispatch:
     inputs:
       mode:
@@ -44,9 +47,9 @@ jobs:
         id: mode
         run: |
           case "${{ github.event.schedule }}" in
-            "15 3 * * *") echo "cmd=digest morning" >> "$GITHUB_OUTPUT" ;;
-            "0 14 * * *") echo "cmd=digest evening" >> "$GITHUB_OUTPUT" ;;
-            "*/30 * * * *") echo "cmd=alert" >> "$GITHUB_OUTPUT" ;;
+            "45 8 * * *") echo "cmd=digest morning" >> "$GITHUB_OUTPUT" ;;
+            "30 19 * * *") echo "cmd=digest evening" >> "$GITHUB_OUTPUT" ;;
+            "*/10 * * * *") echo "cmd=alert" >> "$GITHUB_OUTPUT" ;;
             *)
               case "${{ inputs.mode }}" in
                 evening) echo "cmd=digest evening" >> "$GITHUB_OUTPUT" ;;
