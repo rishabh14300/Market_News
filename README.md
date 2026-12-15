@@ -79,3 +79,31 @@ After that it runs on its own; your PC doesn't need to be on.
 - GitHub's scheduler can start runs 5–15 minutes late, so alerts arrive within roughly 10–25 minutes of the news.
 - Some news sites block automated requests now and then; the bot skips any feed that fails and uses the rest.
 - ⚠️ This is an automated news summary, **not investment advice**. F&O is high risk; always verify before trading.
+
+## Telegram replies and missed briefs
+
+Every 10-minute run reads private Telegram messages, retries today's missed briefs for the configured chat, and checks breaking news. GitHub scheduling delays also affect replies.
+
+- Say `hi`, `hello`, `hey`, or `/start` to receive a greeting and today's due briefs in your own chat.
+- Before 8:45 AM IST: greeting only. From 8:45 AM: morning brief. From 7:30 PM: both morning and evening briefs, unless already delivered to that person today.
+- `/help` and `/schedule` explain the schedule; `thanks` gets a basic reply.
+- Messaging the bot does not subscribe that person to future automatic broadcasts. Those still go to `TELEGRAM_CHAT_ID`.
+- A late run sends any missing editions for the current IST date. A newly generated late brief uses data available at generation time; it does not reconstruct historical prices. Once generated, today's edition is reused for other people.
+- Delivery records and incoming-message offsets are saved in the Actions cache. Cache loss or interruption after Telegram accepts a message can cause duplicates. On first deployment, old deliveries have no per-edition record and may be sent again.
+- Replies use Telegram polling (`getUpdates`); the bot must not have an active webhook or another polling process.
+
+Local combined check: `npm run tick`. Offline behavior tests: `npm test`.
+
+## Trending stocks, sectors and stock requests
+
+Every 10-minute combined check sends a separate stock/sector news-trends update to `TELEGRAM_CHAT_ID`, even if the ranking has not changed or nothing matches. This is independent of the breaking-alert daily limit. Timings depend on GitHub starting the workflow.
+
+- `/trending` or `trending`: get a trends update in your private chat.
+- `HDFC`, `Infosys`, `/stock HDFCBANK`, `/stock RELIANCE`, `/stock INFY`: get an NSE stock report. For other equities, use `/stock NSE_SYMBOL`. HDFC is explicitly interpreted as HDFC Bank.
+- Reports include Yahoo Finance's last reported INR quote, its timestamp and source link, matching news, and conditional bullish/call-watch and bearish/put-watch stock-price scenarios.
+- Scenarios use completed-session high/low with a 0.1% breakout buffer, pivot invalidation and illustrative 1R/2R targets. These rules are not backtested. An incomplete intraday daily candle is excluded. Data older than seven days, invalid ranges or large reference-price inconsistencies suppress the plan.
+- Quotes older than 15 minutes are labelled as reference data, never a live signal. No options-chain data is available: the bot does not verify F&O eligibility or recommend a strike, premium or expiry. All numerical levels refer to the underlying stock. Option premiums can be lost entirely.
+- Trends count distinct India headlines from the previous 24 hours. Stocks use a curated watchlist in `src/market.js`; sectors use keyword matches. This is news attention, not a comprehensive price/volume screener. Multiple articles can cover the same event; counts are not independent confirmations.
+- Other users receive reports only when they request them; automatic trending broadcasts remain directed to the configured chat.
+
+All replies are processed on the next scheduled check. No additional API key is needed for these rule-based reports; Yahoo Finance and individual feeds can be unavailable or delayed.

@@ -15,9 +15,8 @@ function split(text) {
   return parts;
 }
 
-export async function sendTelegram(text) {
+export async function sendTelegram(text, chatId = process.env.TELEGRAM_CHAT_ID) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
-  const chatId = process.env.TELEGRAM_CHAT_ID;
   if (!token || !chatId) throw new Error("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set");
 
   for (const part of split(text)) {
@@ -27,7 +26,11 @@ export async function sendTelegram(text) {
       body: JSON.stringify({ chat_id: chatId, text: part, disable_web_page_preview: true }),
     });
     const json = await res.json();
-    if (!json.ok) throw new Error(`Telegram error: ${json.description}`);
+    if (!json.ok) {
+      const error = new Error(`Telegram error: ${json.description}`);
+      error.permanent = [400, 403].includes(json.error_code);
+      throw error;
+    }
   }
 }
 
@@ -45,4 +48,18 @@ export async function printChatIds() {
   }
   if (!chats.size) console.log("No messages found. Send any message (e.g. 'hi') to your bot in Telegram, then run again.");
   for (const [id, name] of chats) console.log(`TELEGRAM_CHAT_ID=${id}   (${name})`);
+}
+
+export async function getUpdates(offset = 0) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) throw new Error("Set TELEGRAM_BOT_TOKEN first");
+  const res = await fetch(`https://api.telegram.org/bot${token}/getUpdates`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ offset, limit: 100, timeout: 0, allowed_updates: ["message"] }),
+    signal: AbortSignal.timeout(30000),
+  });
+  const json = await res.json();
+  if (!json.ok) throw new Error(`Telegram polling failed: ${json.description}`);
+  return json.result;
 }

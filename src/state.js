@@ -6,7 +6,7 @@ const FILE = path.resolve("data", "state.json");
 
 export function loadState() {
   try {
-    return JSON.parse(fs.readFileSync(FILE, "utf8"));
+    return { sentKeys: {}, moveAlerts: {}, alertsByDay: {}, ...JSON.parse(fs.readFileSync(FILE, "utf8")) };
   } catch {
     return { sentKeys: {}, moveAlerts: {}, alertsByDay: {}, lastDigestAt: null };
   }
@@ -20,6 +20,11 @@ export function saveState(state) {
   }
   const days = Object.keys(state.alertsByDay || {}).sort();
   for (const d of days.slice(0, -3)) delete state.alertsByDay[d];
+
+  for (const bucket of ["deliveriesByDay", "digestMessages"]) {
+    const dates = Object.keys(state[bucket] || {}).sort();
+    for (const date of dates.slice(0, -3)) delete state[bucket][date];
+  }
 
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
   fs.writeFileSync(FILE, JSON.stringify(state, null, 2));

@@ -7,7 +7,7 @@ on:
       timezone: Asia/Kolkata
     - cron: "30 19 * * *"    # 19:30 IST -> evening brief
       timezone: Asia/Kolkata
-    - cron: "*/10 * * * *"   # every 10 min -> breaking-news check
+    - cron: "*/10 * * * *"   # every 10 min -> replies, missed briefs, trends, breaking news
       timezone: Asia/Kolkata
   workflow_dispatch:
     inputs:
@@ -18,7 +18,7 @@ on:
         default: morning
 
 concurrency:
-  group: market-bot-${{ github.event.schedule || inputs.mode }}
+  group: market-bot-state
   cancel-in-progress: false
 
 jobs:
@@ -40,7 +40,7 @@ jobs:
       - uses: actions/cache/restore@v4
         with:
           path: data
-          key: bot-state-${{ github.run_id }}
+          key: bot-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: bot-state-
 
       - name: Pick mode
@@ -49,11 +49,11 @@ jobs:
           case "${{ github.event.schedule }}" in
             "45 8 * * *") echo "cmd=digest morning" >> "$GITHUB_OUTPUT" ;;
             "30 19 * * *") echo "cmd=digest evening" >> "$GITHUB_OUTPUT" ;;
-            "*/10 * * * *") echo "cmd=alert" >> "$GITHUB_OUTPUT" ;;
+            "*/10 * * * *") echo "cmd=tick" >> "$GITHUB_OUTPUT" ;;
             *)
               case "${{ inputs.mode }}" in
                 evening) echo "cmd=digest evening" >> "$GITHUB_OUTPUT" ;;
-                alert) echo "cmd=alert" >> "$GITHUB_OUTPUT" ;;
+                alert) echo "cmd=tick" >> "$GITHUB_OUTPUT" ;;
                 *) echo "cmd=digest morning" >> "$GITHUB_OUTPUT" ;;
               esac ;;
           esac
@@ -73,4 +73,4 @@ jobs:
         if: always()
         with:
           path: data
-          key: bot-state-${{ github.run_id }}
+          key: bot-state-${{ github.run_id }}-${{ github.run_attempt }}

@@ -1,7 +1,9 @@
+import { fetchStock, formatStockReport, formatTrends } from "./market.js";
 import { fetchNews, isUrgentCandidate, storyKey, urgencyScore } from "./news.js";
 import { fetchPrices, formatSnapshot, pricesForPrompt } from "./prices.js";
 import { aiEnabled, provider, writeAlert, writeDigest } from "./ai.js";
-import { printChatIds, sendTelegram } from "./telegram.js";
+import { printChatIds, sendTelegram, getUpdates } from "./telegram.js";
+import { catchUpDigests, replyToUpdates, scheduleAt } from "./automation.js";
 import { loadState, saveState } from "./state.js";
 import { ALERT_LOOKBACK_MIN, MAX_ALERTS_PER_DAY, TIMEZONE } from "./config.js";
 
@@ -20,13 +22,13 @@ const istDate = (d = new Date()) => d.toLocaleDateString("en-CA", { timeZone: TI
 const istLabel = (d = new Date()) =>
   d.toLocaleString("en-IN", { timeZone: TIMEZONE, weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
-async function deliver(text) {
+async function deliver(text, chatId) {
   if (DRY) {
     console.log("\n================ MESSAGE (dry run, not sent) ================\n");
     console.log(text);
     console.log("\n=============================================================\n");
   } else {
-    await sendTelegram(text);
+    await sendTelegram(text, chatId);
     console.log("✔ Sent to Telegram");
   }
 }
@@ -39,30 +41,46 @@ function headlinesOnly(news) {
     .join("\n\n");
 }
 
-async function runDigest(edition) {
-  const hoursBack = edition === "morning" ? 14 : 12;
-  console.log(`Building ${edition} digest (news from last ${hoursBack}h)...`);
-  const [news, prices] = await Promise.all([
-    fetchNews({ since: new Date(Date.now() - hoursBack * 3600e3) }),
-    fetchPrices(),
-  ]);
-
-  const title = edition === "morning" ? "🌅 MORNING MARKET BRIEF" : "🌆 EVENING MARKET BRIEF";
-  let body;
-  if (aiEnabled()) {
-    try {
-      body = await writeDigest({ edition, news, pricesText: pricesForPrompt(prices), dateLabel: istLabel() });
-    } catch (err) {
-      console.warn(`AI summary failed (${err.message}); sending headlines instead.`);
-    }
+async function runDigest(edition, chatId = process.env.TELEGRAM_CHAT_ID) {
+  const date = scheduleAt().date;
+  const initial = loadState();
+  if (initial.deliveriesByDay?.[date]?.[chatId]?.[edition] && !DRY) {
+    console.log(`${edition} already delivered today; skipping.`);
+    return;
   }
-  body ||= `📰 TOP HEADLINES\n\n${headlinesOnly(news)}`;
+  let msg = initial.digestMessages?.[date]?.[edition];
+  if (!msg) {
+    const hoursBack = edition === "morning" ? 14 : 12;
+    console.log(`Building ${edition} digest (news from last ${hoursBack}h)...`);
+    const [news, prices] = await Promise.all([
+      fetchNews({ since: new Date(Date.now() - hoursBack * 3600e3) }),
+      fetchPrices(),
+    ]);
 
-  const msg = `${title}\n${istLabel()} IST\n\n${formatSnapshot(prices)}\n\n${body}${DISCLAIMER}`;
-  await deliver(msg);
+    const title = edition === "morning" ? "🌅 MORNING MARKET BRIEF" : "🌆 EVENING MARKET BRIEF";
+    let body;
+    if (aiEnabled()) {
+      try {
+        body = await writeDigest({ edition, news, pricesText: pricesForPrompt(prices), dateLabel: istLabel() });
+      } catch (err) {
+        console.warn(`AI summary failed (${err.message}); sending headlines instead.`);
+      }
+    }
+    body ||= `📰 TOP HEADLINES\n\n${headlinesOnly(news)}`;
+
+    msg = `${title}\n${istLabel()} IST\n\n${formatSnapshot(prices)}\n\n${body}${DISCLAIMER}`;
+  }
+  await deliver(msg, chatId);
 
   const state = loadState();
   state.lastDigestAt = Date.now();
+  state.deliveriesByDay ||= {};
+  state.deliveriesByDay[date] ||= {};
+  state.deliveriesByDay[date][chatId] ||= {};
+  state.deliveriesByDay[date][chatId][edition] = Date.now();
+  state.digestMessages ||= {};
+  state.digestMessages[date] ||= {};
+  state.digestMessages[date][edition] = msg;
   if (!DRY) saveState(state);
 }
 
@@ -123,7 +141,7 @@ async function runAlert() {
     state.alertsByDay[today] = (state.alertsByDay[today] || 0) + 1;
   }
 
-  // Remember everything we looked at so the same news is not re-evaluated every 30 min.
+  // Remember everything we looked at so the same news is not re-evaluated every 10 min.
   const now = Date.now();
   for (const m of moves) state.moveAlerts[m.key] = now;
   for (const n of candidates) state.sentKeys[storyKey(n.title)] = now;
@@ -143,15 +161,68 @@ async function runTest() {
   console.log(`\nAI summaries: ${aiEnabled() ? `ON (${provider()})` : "OFF (set GROQ_API_KEY or ANTHROPIC_API_KEY)"}`);
 }
 
+async function catchUp(chatId = process.env.TELEGRAM_CHAT_ID) {
+  await catchUpDigests({
+    load: () => {
+      const state = loadState();
+      return { digestsByDay: Object.fromEntries(Object.entries(state.deliveriesByDay || {})
+        .map(([date, chats]) => [date, chats[chatId] || {}])) };
+    },
+    send: (edition) => runDigest(edition, chatId),
+  });
+}
+
+// Shared within one process so multiple requests reuse feed/quote fetches.
+let recentNews;
+const stockQuotes = new Map();
+function requestNews() {
+  return recentNews ||= fetchNews({ since: new Date(Date.now() - 24 * 3600e3), perCategory: 80 });
+}
+
+async function marketReply(request) {
+  if (request.type === "usage") return "Use /stock followed by an NSE ticker, e.g. /stock HDFCBANK, /stock INFY or /stock RELIANCE. Common names such as HDFC and Infosys also work.";
+  if (request.type === "trending") return formatTrends(await requestNews());
+  let quote;
+  try {
+    if (!stockQuotes.has(request.stock.symbol)) stockQuotes.set(request.stock.symbol, fetchStock(request.stock));
+    quote = await stockQuotes.get(request.stock.symbol);
+  } catch (error) {
+    console.warn(`Stock lookup failed (${request.stock.symbol}): ${error.message}`);
+    return `Could not verify current NSE equity data for ${request.stock.symbol}. Check the NSE ticker and try /stock SYMBOL again. No entry or options plan is available without verified data.`;
+  }
+  return formatStockReport(quote, await requestNews());
+}
+
+async function runTick() {
+  // Preview must never consume incoming updates or send replies.
+  const failures = [];
+  if (!DRY) {
+    try {
+      await replyToUpdates({
+        updates: await getUpdates(loadState().telegramOffset || 0),
+        load: loadState, save: saveState, send: sendTelegram, catchUp, marketReply,
+      });
+    } catch (error) {
+      console.error(`Replies failed: ${error.message}`);
+      failures.push(error);
+    }
+  }
+  try { await catchUp(); } catch (error) { failures.push(error); }
+  try { await deliver(formatTrends(await requestNews())); } catch (error) { failures.push(error); }
+  try { await runAlert(); } catch (error) { failures.push(error); }
+  if (failures.length) throw new Error(failures.map(error => error.message).join("; "));
+}
+
 const jobs = {
   digest: () => runDigest(args[1] === "evening" ? "evening" : "morning"),
   alert: runAlert,
+  tick: runTick,
   test: runTest,
   "chat-id": printChatIds,
 };
 
 if (!jobs[mode]) {
-  console.log("Usage: node src/index.js <digest morning|digest evening|alert|test|chat-id> [--dry-run]");
+  console.log("Usage: node src/index.js <digest morning|digest evening|alert|tick|test|chat-id> [--dry-run]");
   process.exit(1);
 }
 

@@ -11,6 +11,8 @@
     "morning": "node src/index.js digest morning",
     "evening": "node src/index.js digest evening",
     "alert": "node src/index.js alert",
+    "tick": "node src/index.js tick",
+    "test": "node --test",
     "preview": "node src/index.js digest morning --dry-run",
     "test-sources": "node src/index.js test",
     "chat-id": "node src/index.js chat-id"
