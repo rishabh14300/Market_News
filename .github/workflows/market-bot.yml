@@ -1,0 +1,72 @@
+name: Market News Bot
+
+on:
+  schedule:
+    # GitHub cron is in UTC. IST = UTC + 5:30. GitHub may start runs 5-15 min late.
+    - cron: "15 3 * * *"     # 08:45 IST  -> morning brief
+    - cron: "0 14 * * *"     # 19:30 IST  -> evening brief
+    - cron: "*/30 * * * *"   # every 30 min -> breaking-news check
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "What to run"
+        type: choice
+        options: [morning, evening, alert]
+        default: morning
+
+concurrency:
+  group: market-bot-${{ github.event.schedule || inputs.mode }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      # Restore memory of already-sent alerts
+      - uses: actions/cache/restore@v4
+        with:
+          path: data
+          key: bot-state-${{ github.run_id }}
+          restore-keys: bot-state-
+
+      - name: Pick mode
+        id: mode
+        run: |
+          case "${{ github.event.schedule }}" in
+            "15 3 * * *") echo "cmd=digest morning" >> "$GITHUB_OUTPUT" ;;
+            "0 14 * * *") echo "cmd=digest evening" >> "$GITHUB_OUTPUT" ;;
+            "*/30 * * * *") echo "cmd=alert" >> "$GITHUB_OUTPUT" ;;
+            *)
+              case "${{ inputs.mode }}" in
+                evening) echo "cmd=digest evening" >> "$GITHUB_OUTPUT" ;;
+                alert) echo "cmd=alert" >> "$GITHUB_OUTPUT" ;;
+                *) echo "cmd=digest morning" >> "$GITHUB_OUTPUT" ;;
+              esac ;;
+          esac
+
+      - name: Run bot
+        run: node src/index.js ${{ steps.mode.outputs.cmd }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
+          AI_PROVIDER: ${{ vars.AI_PROVIDER }}
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: data
+          key: bot-state-${{ github.run_id }}

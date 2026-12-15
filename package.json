@@ -1,0 +1,22 @@
+{
+  "name": "market-news-bot",
+  "version": "1.0.0",
+  "description": "Market news digests and breaking alerts (India F&O, US, crypto, gold, silver) sent to Telegram",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "morning": "node src/index.js digest morning",
+    "evening": "node src/index.js digest evening",
+    "alert": "node src/index.js alert",
+    "preview": "node src/index.js digest morning --dry-run",
+    "test-sources": "node src/index.js test",
+    "chat-id": "node src/index.js chat-id"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "latest",
+    "rss-parser": "^3.13.0"
+  }
+}
