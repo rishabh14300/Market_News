@@ -5,7 +5,7 @@ const round = (n, d = 2) => (n == null || Number.isNaN(n) ? null : Number(n.toFi
 async function fetchSymbol(s) {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s.sym)}?range=10d&interval=1d`;
   try {
-    const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
+    const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(10000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     const r = json.chart?.result?.[0];

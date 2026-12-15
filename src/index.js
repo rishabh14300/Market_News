@@ -1,4 +1,4 @@
-import { fetchStock, formatStockReport, formatTrends } from "./market.js";
+import { fetchStock, formatStockReport, formatTrends, resolveStock } from "./market.js";
 import { fetchNews, isUrgentCandidate, storyKey, urgencyScore } from "./news.js";
 import { fetchPrices, formatSnapshot, pricesForPrompt } from "./prices.js";
 import { aiEnabled, provider, writeAlert, writeDigest } from "./ai.js";
@@ -182,6 +182,11 @@ function requestNews() {
 async function marketReply(request) {
   if (request.type === "usage") return "Use /stock followed by an NSE ticker, e.g. /stock HDFCBANK, /stock INFY or /stock RELIANCE. Common names such as HDFC and Infosys also work.";
   if (request.type === "trending") return formatTrends(await requestNews());
+  if (request.type === "lookup") {
+    const resolution = await resolveStock(request.query);
+    if (!resolution.stock) return resolution.message;
+    request = { type: "stock", stock: resolution.stock };
+  }
   let quote;
   try {
     if (!stockQuotes.has(request.stock.symbol)) stockQuotes.set(request.stock.symbol, fetchStock(request.stock));
@@ -196,7 +201,7 @@ async function marketReply(request) {
 async function runTick() {
   // Preview must never consume incoming updates or send replies.
   const failures = [];
-  if (!DRY) {
+  if (!DRY && process.env.BOT_RUNTIME !== "cloudflare") {
     try {
       await replyToUpdates({
         updates: await getUpdates(loadState().telegramOffset || 0),

@@ -2,18 +2,18 @@ import Anthropic from "@anthropic-ai/sdk";
 import { DEFAULT_MODEL } from "./config.js";
 
 // Which AI to use: AI_PROVIDER=groq|claude, or auto-pick from whichever key is set (Groq first, it's free).
-export function provider() {
-  const p = (process.env.AI_PROVIDER || "").toLowerCase();
+export function provider(env = process.env) {
+  const p = (env.AI_PROVIDER || "").toLowerCase();
   if (p === "groq" || p === "claude") return p;
-  if (process.env.GROQ_API_KEY) return "groq";
-  if (process.env.ANTHROPIC_API_KEY) return "claude";
+  if (env.GROQ_API_KEY) return "groq";
+  if (env.ANTHROPIC_API_KEY) return "claude";
   return null;
 }
 
-export const aiEnabled = () => provider() !== null;
+export const aiEnabled = (env = process.env) => provider(env) !== null;
 
-const MODEL = () => process.env.CLAUDE_MODEL || DEFAULT_MODEL;
-const GROQ_MODEL = () => process.env.GROQ_MODEL || "openai/gpt-oss-120b";
+const MODEL = env => env.CLAUDE_MODEL || DEFAULT_MODEL;
+const GROQ_MODEL = env => env.GROQ_MODEL || "openai/gpt-oss-120b";
 
 const SYSTEM = `You are a sharp market analyst writing short Telegram briefings for an Indian retail trader who trades Nifty / Bank Nifty / Fin Nifty and stock F&O, and also follows US markets, crypto, gold and silver.
 
@@ -37,22 +37,23 @@ function headlinesBlock(news) {
     .join("\n\n");
 }
 
-async function askGroq(userPrompt, effort) {
+async function askGroq(userPrompt, effort, env) {
   const body = {
-    model: GROQ_MODEL(),
+    model: GROQ_MODEL(env),
     messages: [
       { role: "system", content: SYSTEM },
       { role: "user", content: userPrompt },
     ],
     max_completion_tokens: 4000,
   };
-  if (GROQ_MODEL().startsWith("openai/gpt-oss")) body.reasoning_effort = effort; // low | medium | high
+  if (GROQ_MODEL(env).startsWith("openai/gpt-oss")) body.reasoning_effort = effort; // low | medium | high
 
   for (let attempt = 1; attempt <= 3; attempt++) {
     const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
-      headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${env.GROQ_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20000),
     });
     if (res.status === 429 && attempt < 3) {
       // Free-tier rate limit: wait as told (max 60s) and retry.
@@ -70,15 +71,15 @@ async function askGroq(userPrompt, effort) {
 // Telegram is sent as plain text, so strip any markdown the model adds anyway.
 const plain = (t) => t.replace(/\*\*|__/g, "").replace(/^#{1,6}\s*/gm, "").replace(/`/g, "");
 
-async function ask(userPrompt, effort = "medium") {
-  if (provider() === "groq") return plain(await askGroq(userPrompt, effort));
-  return plain(await askClaude(userPrompt, effort));
+async function ask(userPrompt, effort = "medium", env = process.env) {
+  if (provider(env) === "groq") return plain(await askGroq(userPrompt, effort, env));
+  return plain(await askClaude(userPrompt, effort, env));
 }
 
-async function askClaude(userPrompt, effort) {
-  const client = new Anthropic();
+async function askClaude(userPrompt, effort, env) {
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 20000, maxRetries: 0 });
   const response = await client.beta.messages.create({
-    model: MODEL(),
+    model: MODEL(env),
     max_tokens: 16000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
@@ -94,10 +95,10 @@ async function askClaude(userPrompt, effort) {
     .trim();
 }
 
-export async function writeDigest({ edition, news, pricesText, dateLabel }) {
+export async function writeDigest({ edition, news, pricesText, dateLabel }, env = process.env) {
   const focus =
     edition === "morning"
-      ? "This is the MORNING brief, sent before the Indian market opens (9:15 AM IST). Focus on overnight US / global cues, crypto, gold and what they mean for today's Indian session."
+      ? "This is the MORNING edition. Generation may be late: use the timestamp below and never imply pre-open data if generated after 9:15 AM IST. Focus on available overnight/global cues and distinguish reference scenarios from current-session results."
       : "This is the EVENING brief, sent after the Indian market closed (3:30 PM IST). Recap how India closed and why, then set up the US session tonight and tomorrow's Indian session.";
 
   const prompt = `${focus}
@@ -133,11 +134,11 @@ Only upcoming events or data releases that are actually mentioned in the headlin
 
 If there are no stock-specific headlines for a section, write "No clear stock triggers in today's news."`;
 
-  return ask(prompt, "medium");
+  return ask(prompt, "medium", env);
 }
 
 /** Returns alert text, or null if the AI judges nothing is truly market-moving. */
-export async function writeAlert({ candidates, moves, pricesText }) {
+export async function writeAlert({ candidates, moves, pricesText }, env = process.env) {
   const prompt = `You are deciding whether to send an INSTANT alert to a trader's phone. Only alert for news that is likely to move Indian indices / F&O, US indices, crypto, gold or silver meaningfully TODAY (e.g. RBI/Fed decisions, SEBI F&O rule changes, war/geopolitical shocks, crashes, big policy or tariff moves, major stock-specific events in large F&O stocks, big crypto hacks/ETF decisions). Routine news, opinion pieces, previews and small moves are NOT alerts.
 
 BIG PRICE MOVES DETECTED (already verified, past alert thresholds):
@@ -157,7 +158,7 @@ Likely impact: which index/stock/asset may go up or down and why (1-3 lines, lab
 F&O angle: what it may mean for Nifty/Bank Nifty or the stock's options (1-2 lines)
 Include price moves above only if relevant. Max 900 characters.`;
 
-  const text = await ask(prompt, "low");
+  const text = await ask(prompt, "low", env);
   if (!text || /^NONE\b/i.test(text)) return null;
   return text;
 }

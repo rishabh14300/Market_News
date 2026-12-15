@@ -15,7 +15,21 @@ export const storyKey = (title) =>
 
 async function fetchFeed(feed, category) {
   try {
-    const data = await parser.parseURL(feed.url);
+    const response = await fetch(feed.url, { headers: { "User-Agent": "Mozilla/5.0 (market-news-bot)" }, signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    // Bound feed size before parsing untrusted XML.
+    const reader = response.body.getReader();
+    const chunks = []; let bytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 512 * 1024) { await reader.cancel(); throw new Error("feed too large"); }
+      chunks.push(value);
+    }
+    const buffer = new Uint8Array(bytes); let offset = 0;
+    for (const chunk of chunks) { buffer.set(chunk, offset); offset += chunk.byteLength; }
+    const data = await parser.parseString(new TextDecoder().decode(buffer));
     return (data.items || []).map((it) => {
       let title = clean(it.title);
       let source = feed.name;

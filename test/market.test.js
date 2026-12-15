@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseMarketRequest, rankTrends, formatTrends, parseStockChart, fetchStock, stockScenarios, formatStockReport } from "../src/market.js";
+import { parseMarketRequest, resolveStock, rankTrends, formatTrends, parseStockChart, fetchStock, stockScenarios, formatStockReport } from "../src/market.js";
 import { replyToUpdates } from "../src/automation.js";
 
 const stock = { symbol: "HDFCBANK", name: "HDFC Bank" };
@@ -46,7 +46,7 @@ test("intraday incomplete candle is excluded; after close the completed session 
 test("invalid exchange, missing timestamps and invalid candles are rejected or suppress plan", () => {
   const json = fixture();
   json.chart.result[0].meta.exchangeName = "NYQ";
-  assert.throws(() => parseStockChart(json, stock, now), /NSE/);
+  assert.throws(() => parseStockChart(json, stock, now), /Indian/);
   json.chart.result[0].meta.exchangeName = "NSI";
   delete json.chart.result[0].meta.regularMarketTime;
   assert.throws(() => parseStockChart(json, stock, now), /timestamp/);
@@ -93,4 +93,22 @@ test("stock and trending requests reply to the correct person without triggering
   assert.deepEqual(requested, ["stock", "trending", "usage"]);
   assert.deepEqual(sent, [["stock", 42], ["trending", 43], ["usage", 44]]);
   assert.equal(state.telegramOffset, 4);
+});
+
+
+test("indices and BSE tickers route explicitly; company-name lookup requires disambiguation", async () => {
+  assert.equal(parseMarketRequest("Nifty").stock.providerSymbol, "^NSEI");
+  assert.equal(parseMarketRequest("Bank Nifty").stock.providerSymbol, "^NSEBANK");
+  assert.equal(parseMarketRequest("Sensex").stock.providerSymbol, "^BSESN");
+  assert.equal(parseMarketRequest("/stock RELIANCE.BO").stock.providerSymbol, "RELIANCE.BO");
+  assert.equal(parseMarketRequest("/stock Tata Motors").type, "lookup");
+  const fetcher = async () => Response.json({ quotes: [
+    { symbol: "EXAMPLE.NS", shortname: "Example", quoteType: "EQUITY", exchange: "NSI" },
+    { symbol: "EXAMPLE.BO", shortname: "Example", quoteType: "EQUITY", exchange: "BSE" },
+    { symbol: "FOREIGN", quoteType: "EQUITY", exchange: "NYQ" },
+  ] });
+  const result = await resolveStock("Example", fetcher);
+  assert.equal(result.stock, undefined); assert.match(result.message, /Choose an exact ticker/); assert.doesNotMatch(result.message, /FOREIGN/);
+  const json = fixture(); Object.assign(json.chart.result[0].meta, { symbol: "RELIANCE.BO", exchangeName: "BSE" });
+  assert.equal(parseStockChart(json, { symbol: "RELIANCE", providerSymbol: "RELIANCE.BO" }, now).providerSymbol, "RELIANCE.BO");
 });

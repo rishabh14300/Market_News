@@ -1,5 +1,10 @@
 # 📈 Market News Bot (Telegram)
 
+## Cloudflare webhook mode
+
+For responsive private-chat replies and Cloudflare-managed schedules, follow [the Cloudflare deployment guide](docs/CLOUDFLARE.md). It includes account setup, persistent D1 storage, a durable queue, webhook verification, command menus, and safe cutover from GitHub polling. Pushing this repository alone does not deploy the Worker. The GitHub setup below is the legacy polling runtime.
+
+
 Sends you on Telegram:
 
 | When (IST) | What |

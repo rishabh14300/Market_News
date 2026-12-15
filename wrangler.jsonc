@@ -1,0 +1,46 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "market-news-bot",
+  "main": "src/cloudflare/worker.js",
+  "compatibility_date": "2026-12-15",
+  "workers_dev": true,
+  "vars": {
+    "BROADCASTS_ENABLED": "false"
+  },
+  "triggers": {
+    "crons": [
+      "*/10 * * * *",
+      "15 3 * * *"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "market-news-bot",
+      "database_id": "4e1e988b-1165-4000-8710-8f88facbca4e",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "JOBS",
+        "queue": "market-news-jobs"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "market-news-jobs",
+        "max_batch_size": 1,
+        "max_batch_timeout": 0,
+        "max_concurrency": 1,
+        "max_retries": 20,
+        "dead_letter_queue": "market-news-failed"
+      }
+    ]
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.1
+  }
+}

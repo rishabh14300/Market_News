@@ -12,13 +12,26 @@
     "evening": "node src/index.js digest evening",
     "alert": "node src/index.js alert",
     "tick": "node src/index.js tick",
-    "test": "node --test",
+    "test": "npm run worker:build && node --test",
     "preview": "node src/index.js digest morning --dry-run",
     "test-sources": "node src/index.js test",
-    "chat-id": "node src/index.js chat-id"
+    "chat-id": "node src/index.js chat-id",
+    "worker:dev": "wrangler dev",
+    "worker:build": "wrangler deploy --dry-run --outdir .worker-build",
+    "worker:deploy": "wrangler deploy",
+    "worker:migrate:local": "wrangler d1 migrations apply DB --local",
+    "worker:migrate": "wrangler d1 migrations apply DB --remote",
+    "webhook:secret": "node scripts/telegram-webhook.mjs secret",
+    "worker:secrets": "node scripts/telegram-webhook.mjs secrets",
+    "webhook:register": "node scripts/telegram-webhook.mjs register",
+    "webhook:status": "node scripts/telegram-webhook.mjs status"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "latest",
     "rss-parser": "^3.13.0"
+  },
+  "devDependencies": {
+    "miniflare": "5.20261210.0",
+    "wrangler": "4.173.1"
   }
 }

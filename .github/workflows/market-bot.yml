@@ -23,6 +23,8 @@ concurrency:
 
 jobs:
   run:
+    # Cloudflare is the default. Explicitly set BOT_RUNTIME=github only for rollback.
+    if: ${{ vars.BOT_RUNTIME == 'github' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: Market   # secrets are stored in the "Market" environment
@@ -61,6 +63,7 @@ jobs:
       - name: Run bot
         run: node src/index.js ${{ steps.mode.outputs.cmd }}
         env:
+          BOT_RUNTIME: ${{ vars.BOT_RUNTIME }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
