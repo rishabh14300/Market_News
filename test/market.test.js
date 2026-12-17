@@ -194,3 +194,21 @@ test("indices and BSE tickers route explicitly; company-name lookup requires dis
   const json = fixture(); Object.assign(json.chart.result[0].meta, { symbol: "RELIANCE.BO", exchangeName: "BSE" });
   assert.equal(parseStockChart(json, { symbol: "RELIANCE", providerSymbol: "RELIANCE.BO" }, now).providerSymbol, "RELIANCE.BO");
 });
+
+test("stock-news scoring flags real events, not lists or routine moves", async () => {
+  const { stockNewsScore, isStockNews, matchStock, moveStep, fetchMoves } = await import("../src/movers.js");
+  for (const title of ["Zydus Lifesciences receives USFDA EIR for Ahmedabad plant", "BEL bags orders worth Rs 572 crore", "Tata Steel Q3 results: net profit jumps 40%", "Zydus Lifesciences surges 8% on huge volumes"]) assert.ok(isStockNews({ title }), title);
+  for (const title of ["Pharma stocks in focus: Zydus Life, Unichem and Glenmark", "Stocks to watch today: Zydus, Infosys", "Reliance shares rise 1.2% in early trade", "Jefferies upgrades Infosys, raises target price"]) assert.ok(!isStockNews({ title }), title);
+  assert.equal(stockNewsScore({ title: "Nifty ends flat" }), 0);
+  assert.equal(matchStock({ title: "Zydus gets USFDA nod" }, STOCKS).symbol, "ZYDUSLIFE");
+  assert.equal(moveStep(6.4), moveStep(9.9)); assert.notEqual(moveStep(6.4), moveStep(10.1)); assert.notEqual(moveStep(6), moveStep(-6));
+  // Batches of 20; bad rows and failed batches are skipped.
+  const urls = [];
+  const fake = async url => { urls.push(url); if (urls.length === 2) throw new Error("down");
+    const syms = decodeURIComponent(url.split("symbols=")[1].split("&")[0]).split(",");
+    return { ok: true, json: async () => Object.fromEntries(syms.map((s, i) => [s, i === 0 ? { close: [null] } : { close: [110], chartPreviousClose: 100, timestamp: [1797502174] }])) }; };
+  const out = await fetchMoves(STOCKS.slice(0, 45), { fetchImpl: fake });
+  assert.equal(urls.length, 3);
+  assert.equal(out.length, 19 + 4);
+  assert.equal(out[0].changePct, 10);
+});

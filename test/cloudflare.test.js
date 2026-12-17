@@ -166,7 +166,7 @@ test("scheduled ticks queue price-alert and breaking-news checks, never a trends
   // 08:00 IST: no brief is due yet, so the only queued job should be the alert check.
   const options = { store, now: () => new Date("2026-12-15T08:00:00+05:30"), telegram: async (method, payload) => sent.push(payload), providers: { fetchNews: async () => ({}) } };
   await processJob({ kind: "tick", at: Date.now() }, { BROADCASTS_ENABLED: "true", TELEGRAM_CHAT_ID: "42", JOBS: { send: async job => jobs.push(job) } }, options);
-  assert.deepEqual(jobs.map(job => job.kind), ["price-alerts", "alert"]);
+  assert.deepEqual(jobs.map(job => job.kind), ["price-alerts", "alert", "movers"]);
   // A "trends" job queued before this change must be dropped, not sent.
   await processJob({ kind: "trends", at: Date.now(), chatId: 800 }, { BROADCASTS_ENABLED: "true" }, options);
   assert.equal(sent.length, 0);
@@ -287,4 +287,80 @@ test("price alerts: stale quotes never fire and a blocked user does not stop oth
   await processJob({ kind: "price-alerts", at: Date.now() + 2 }, {}, blocked);
   assert.deepEqual(sent.map(p => p.chat_id), [7021]);
   assert.equal((await store.listAlerts(7020)).length, 0, "blocked user's alert is switched off, not retried forever");
+});
+
+// ---------------- F&O movers ----------------
+test("movers: a big F&O move is sent once with the news that explains it; quiet stocks and repeats are not", async () => {
+  const { STOCKS } = await import("../src/market.js");
+  const zydus = STOCKS.find(s => s.symbol === "ZYDUSLIFE"), tcs = STOCKS.find(s => s.symbol === "TCS");
+  const at = new Date("2026-12-16T14:00:00+05:30"), t = at.getTime();
+  await store.put(`alerts:${scheduleAt(at).date}`, null, 0);
+  await store.put("news:v1", null, 0);
+  const sent = [];
+  let zydusPct = 6.41, searches = 0;
+  const headline = (title, minutesAgo, source = "Business Standard") => ({ category: "india", source, title, summary: "", published: new Date(t - minutesAgo * 60e3).toISOString() });
+  const options = {
+    store, now: () => at, telegram: async (method, payload) => sent.push(payload),
+    providers: {
+      fetchNews: async () => ({ india: [
+        headline("Zydus Lifesciences surges 8% on huge volumes; here's why", 120),
+        headline("Zydus Lifesciences receives USFDA EIR for Ahmedabad plant", 300, "ET"),
+        headline("BEL bags orders worth Rs 572 crore", 20, "Moneycontrol"),
+        headline("Stocks to watch today: Infosys, Wipro", 10),
+      ] }),
+      fetchMoves: async () => [
+        { stock: zydus, price: 1333.5, changePct: zydusPct, time: t - 60e3 },
+        { stock: tcs, price: 4000, changePct: 1.2, time: t - 60e3 },
+      ],
+      searchNews: async () => { searches++; return []; },
+      fetchStock: async () => ({ indicators: { volumeRatio: 4.6 } }),
+    },
+  };
+  const run = () => processJob({ kind: "movers", at: Date.now() + Math.random(), chatId: 99 }, { BROADCASTS_ENABLED: "true" }, options);
+  await run();
+  assert.equal(sent.length, 1);
+  const text = sent[0].text;
+  assert.match(text, /🚀 Big F&O mover\n/);
+  assert.match(text, /📈 Zydus Lifesciences \+6\.4% \(₹1,333\.5\) · volume 4\.6× normal/);
+  assert.match(text, /📰 Zydus Lifesciences surges 8%/);
+  assert.match(text, /USFDA EIR/);
+  assert.match(text, /• Bharat Electronics: BEL bags orders worth Rs 572 crore \(Moneycontrol\)/, "important stock news without a big move is included");
+  assert.doesNotMatch(text, /TCS|Stocks to watch/);
+  assert.equal(searches, 0, "no extra search when our feeds already explain the move");
+  await run();
+  assert.equal(sent.length, 1, "same move and news are not repeated");
+  zydusPct = 10.4;
+  await run();
+  assert.equal(sent.length, 2, "a move that doubles is sent again");
+  assert.match(sent[1].text, /\+10\.4%/); assert.doesNotMatch(sent[1].text, /Bharat Electronics/);
+});
+
+test("movers: searches the stock's own news when feeds have none, admits when nothing is found, and respects market hours and the daily cap", async () => {
+  const { STOCKS } = await import("../src/market.js");
+  const sail = STOCKS.find(s => s.symbol === "SAIL"), infy = STOCKS.find(s => s.symbol === "INFY");
+  const at = new Date("2026-12-15T11:00:00+05:30"), t = at.getTime(), date = scheduleAt(at).date;
+  await store.put(`alerts:${date}`, null, 0);
+  await store.put("news:v1", null, 0);
+  const sent = [];
+  const opts = (now, moves, search) => ({
+    store, now: () => now, telegram: async (method, payload) => sent.push(payload),
+    providers: { fetchNews: async () => ({}), fetchMoves: async () => moves, searchNews: search, fetchStock: async () => { throw new Error("down"); } },
+  });
+  const moves = [{ stock: sail, price: 120, changePct: -7.2, time: t - 60e3 }, { stock: infy, price: 1500, changePct: 5.5, time: t - 60e3 }];
+  const search = async query => query.includes("Infosys") ? [{ title: "Infosys shares jump 5% after large US deal win", source: "Mint", published: new Date(t - 30 * 60e3) }] : [];
+  await processJob({ kind: "movers", at: Date.now() + 1, chatId: 99 }, { BROADCASTS_ENABLED: "true" }, opts(new Date("2026-12-15T18:00:00+05:30"), moves, search));
+  assert.equal(sent.length, 0, "not after market hours");
+  await processJob({ kind: "movers", at: Date.now() + 2, chatId: 99 }, { BROADCASTS_ENABLED: "true" }, opts(at, [{ ...moves[0], time: t - 3 * 3600e3 }], search));
+  assert.equal(sent.length, 0, "stale quotes (e.g. exchange holiday) are ignored");
+  await processJob({ kind: "movers", at: Date.now() + 3, chatId: 99 }, { BROADCASTS_ENABLED: "true" }, opts(at, moves, search));
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /🚀 Big F&O movers/);
+  assert.match(sent[0].text, /📉 SAIL −7\.2% \(₹120\)\nNo news found yet/);
+  assert.match(sent[0].text, /📈 Infosys \+5\.5% \(₹1,500\)\n📰 Infosys shares jump 5% after large US deal win \(Mint\)/);
+  assert.ok(sent[0].text.indexOf("SAIL") < sent[0].text.indexOf("Infosys"), "biggest move first");
+  // Daily cap is shared with the market alerts.
+  await store.put(`alerts:${date}`, { sentKeys: {}, moves: {}, count: 8 }, 3600);
+  await processJob({ kind: "movers", at: Date.now() + 4, chatId: 99 }, { BROADCASTS_ENABLED: "true" }, opts(at, [{ stock: sail, price: 105, changePct: -12, time: t - 60e3 }], search));
+  assert.equal(sent.length, 1, "no mover alerts once 8 alerts went out today");
+  await store.put(`alerts:${date}`, null, 0);
 });

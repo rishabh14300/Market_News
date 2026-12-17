@@ -105,6 +105,8 @@ To avoid flooding users, the bot pushes only the two daily briefs and important 
 
 Users can ask about any of ~200 F&O stocks by name or nickname, even with small typos ("when to buy tata motors", "zomato support", "reliannce"). The reply shows price, trend (50/200-day average), RSI, 52-week range, volume, support/resistance, buy/sell levels and news.
 
+**F&O mover alerts** (Cloudflare mode only): when any F&O stock moves 5% or more during market hours, the bot sends the move, the volume vs normal, and the headlines behind it (or says no news was found). Important stock news such as USFDA actions, big orders, results and deals is sent even before the price moves. These share the daily limit of 8 alerts.
+
 **Price alerts** (Cloudflare mode only): `alert RELIANCE above 1300` messages only that user when the price crosses the level. `/alerts` lists them and `/delalert 3` deletes one. They're checked every 10 minutes in market hours, fire once, and are limited to 10 per user.
 
 `/stock` replies also include a **bull vs bear debate** when an AI key is set: one AI analyst argues why the stock could go up, another why it could go down, both using only the report's price, levels and news, and a third call gives a verdict (Bullish / Bearish / Neutral, with confidence and the level to watch). The debate is cached for an hour per stock, so repeat requests don't use extra AI quota. If the AI is unavailable, the plain report is sent.

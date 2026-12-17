@@ -12,6 +12,8 @@ export const FEEDS = {
     { name: "Google News", url: gnews("Moneycontrol OR \"Business Standard\" stocks to watch when:1d") },
     { name: "Google News", url: gnews("Nifty OR Sensex OR \"Bank Nifty\" when:1d") },
     { name: "Google News", url: gnews("RBI OR SEBI OR FII OR \"F&O\" stock market when:1d") },
+    // Single-stock events (FDA, orders, results, deals) for F&O stock alerts.
+    { name: "Google News", url: gnews("shares USFDA OR \"order worth\" OR \"block deal\" OR \"bags order\" OR \"Q3 results\" OR surges OR plunges NSE when:1d") },
   ],
   us: [
     { name: "CNBC", url: "https://www.cnbc.com/id/100003114/device/rss/rss.html" },
@@ -55,6 +57,28 @@ export const SYMBOLS = [
 // Headlines matching these get flagged as possibly urgent (then AI double-checks).
 // Each pattern adds its weight; a headline scoring >= URGENT_SCORE is a candidate.
 export const URGENT_SCORE = 3;
+// ---- Single-stock (F&O) alerts ----
+// A stock moving this much today (either way) is flagged, with matching headlines.
+export const MOVER_PCT = 5;
+// Headlines about one F&O stock scoring at least this are sent even before the price moves.
+export const STOCK_NEWS_SCORE = 3;
+export const STOCK_EVENT_KEYWORDS = [
+  [/\b(us ?fda|usfda)\b/i, 2],
+  [/\b(approv(al|es|ed)|warning letter|import alert|form 483|eir|observations?)\b/i, 1],
+  [/\b(bags?|wins?|won|secures?|bagged|receives?|gets?)\b.{0,40}\b(orders?|contracts?)\b/i, 2],
+  [/\b(orders?|contracts?) (worth|valued)\b/i, 1],
+  [/\b(net )?(profit|revenue|pat|ebitda|earnings)\b.{0,30}\b(jumps?|surges?|soars?|rises?|falls?|drops?|slumps?|plunges?|declines?|beats?|miss(es)?)\b/i, 2],
+  [/\b(q[1-4]|results?)\b/i, 1],
+  [/\b(upgrades?|downgrades?)\b/i, 1],
+  [/\b(target price|price target)\b/i, 1],
+  [/\b(block deal|bulk deal|stake sale|sells? stake|offloads?|pledge)\b/i, 2],
+  [/\b(acquisition|acquires?|merger|demerger|buyback|open offer|delist)/i, 2],
+  [/\b(raid|fraud|probe|searches|show[- ]cause|resigns?|resignation)\b/i, 2],
+  [/\b(surges?|jumps?|soars?|rall(y|ies)|zooms?|skyrockets?|slumps?|plunges?|tanks?|crash(es)?|tumbles?|sinks?)\b[^.]{0,30}?\b([5-9]|[1-9]\d)(\.\d+)?\s?(%|per ?cent)/i, 3],
+  [/\b(upper|lower) circuit\b/i, 3],
+  [/\b(huge|heavy|massive) volumes?\b/i, 1],
+];
+
 export const URGENT_KEYWORDS = [
   [/\b(rbi|reserve bank)\b.*\b(repo|rate|policy|mpc)\b/i, 3],
   [/\b(fed|fomc|powell)\b.*\b(rate|cut|hike|decision)\b/i, 3],

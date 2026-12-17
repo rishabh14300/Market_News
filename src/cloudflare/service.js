@@ -1,8 +1,9 @@
 import { Store } from "./store.js";
 import { MENU, splitMessage, telegram } from "./telegram.js";
 import { isGreeting, scheduleAt } from "../automation.js";
-import { fetchStock, formatStockReport, formatTrends, parseMarketRequest, resolveStock } from "../market.js";
-import { fetchNews, isUrgentCandidate, storyKey, urgencyScore } from "../news.js";
+import { fetchStock, formatStockReport, formatTrends, parseMarketRequest, resolveStock, STOCKS } from "../market.js";
+import { fetchNews, isUrgentCandidate, searchNews, storyKey, urgencyScore } from "../news.js";
+import { fetchMoves, formatMovers, isBigMove, isStockNews, matchStock, moveStep, stockNewsScore } from "../movers.js";
 import { fetchPrices, formatSnapshot, pricesForPrompt } from "../prices.js";
 import { aiEnabled, writeDigest, writeAlert, writeStockDebate } from "../ai.js";
 import { MAX_ALERTS_PER_DAY, ALERT_LOOKBACK_MIN, TIMEZONE } from "../config.js";
@@ -10,7 +11,7 @@ import { MAX_ALERTS_PER_DAY, ALERT_LOOKBACK_MIN, TIMEZONE } from "../config.js";
 const DISCLAIMER = "\n\nEducational market analysis from public data; verify before trading. Not investment advice.";
 const label = now => now.toLocaleString("en-IN", { timeZone: TIMEZONE });
 const HELP = "What I can do\n\n📊 Stock view: just type the name\n   reliance · when to buy tata motors · zomato support · nifty view\n   (any of ~200 F&O stocks, Nifty, Bank Nifty, Fin Nifty, Sensex; small spelling mistakes are fine)\n   Shows price, trend, RSI, 52-week range, support/resistance, buy/sell levels, news and a bull vs bear verdict.\n\n🔔 Price alerts: alert RELIANCE above 1300\n   /alerts to see yours · /delalert 3 to delete one\n\n🔥 /trending: stocks and sectors in the news\n🕒 /schedule: brief timings\n/stock INFY.NS or /stock RELIANCE.BO: exact NSE/BSE ticker\n/status · /privacy\n\nFor learning only, not investment advice.";
-const SCHEDULE = "Morning brief: 8:45 AM IST. Evening brief: 7:30 PM IST. Breaking news: checked every 10 minutes, but sent only when something important could move the market (max 8 a day). Stock and sector trends: only when you ask with /trending. Missed briefs for today are caught up on later runs. Say hi to get today's due briefs in your private chat. Schedules and market-data providers may be delayed.";
+const SCHEDULE = "Morning brief: 8:45 AM IST. Evening brief: 7:30 PM IST. Breaking news: checked every 10 minutes, but sent only when something important could move the market. Big F&O stock moves (±5%) with the news behind them, and major stock news (USFDA, big orders, results, deals): checked every 10 minutes in market hours. All alerts together: max 8 a day. Stock and sector trends: only when you ask with /trending. Missed briefs for today are caught up on later runs. Say hi to get today's due briefs in your private chat. Schedules and market-data providers may be delayed.";
 const WELCOME = `Hi! I'm your Market News Bot.\n\n${HELP}\n\n${SCHEDULE}`;
 const hash = async value => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))), b => b.toString(16).padStart(2, "0")).join("");
 
@@ -18,7 +19,7 @@ export function createService(env, overrides = {}) {
   const store = overrides.store || new Store(env.DB);
   const api = overrides.telegram || ((method, payload) => telegram(env, method, payload));
   const now = overrides.now || (() => new Date());
-  const providers = { fetchNews, fetchPrices, fetchStock, resolveStock, writeStockDebate, ...overrides.providers };
+  const providers = { fetchNews, fetchPrices, fetchStock, resolveStock, writeStockDebate, fetchMoves, searchNews, ...overrides.providers };
   const pending = new Map();
   async function cached(key, ttl, build) {
     if (!pending.has(key)) pending.set(key, (async () => {
@@ -131,10 +132,60 @@ export function createService(env, overrides = {}) {
   }
 
   /** Checks saved price alerts (market hours only) and messages each user whose level was crossed. */
-  async function priceAlerts() {
+  // NSE cash session (weekdays, IST). Exchange holidays are caught by the freshness checks on quotes.
+  function marketOpen(from = 9 * 60 + 15, to = 15 * 60 + 40) {
     const ist = new Date(now().toLocaleString("en-US", { timeZone: TIMEZONE }));
     const minutes = ist.getHours() * 60 + ist.getMinutes();
-    if (ist.getDay() === 0 || ist.getDay() === 6 || minutes < 9 * 60 + 15 || minutes > 15 * 60 + 40) return;
+    return ist.getDay() !== 0 && ist.getDay() !== 6 && minutes >= from && minutes <= to;
+  }
+
+  /** Big single-stock moves (±5%) across F&O stocks, with the news that explains them, plus important stock news. */
+  async function movers(chatId) {
+    if (!marketOpen(9 * 60 + 20)) return;
+    const date = scheduleAt(now()).date;
+    const state = await store.get(`alerts:${date}`) || { sentKeys: {}, moves: {}, count: 0 };
+    state.stocks ||= {};
+    if (state.count >= MAX_ALERTS_PER_DAY) return;
+    const [allNews, moves] = await Promise.all([news(), providers.fetchMoves(STOCKS)]);
+    const t = now().getTime();
+    const big = moves.filter(m => t - m.time < 30 * 60e3 && isBigMove(m.changePct) && !state.moves[`stock:${m.stock.symbol}:${moveStep(m.changePct)}`])
+      .sort((a, b) => Math.abs(b.changePct) - Math.abs(a.changePct)).slice(0, 3);
+    const headlines = Object.values(allNews).flat().map(item => ({ ...item, published: item.published ? new Date(item.published) : null }));
+    const since = new Date(t - 18 * 3600e3);
+    const used = new Set(); // a headline explains only one stock per message
+    for (const m of big) {
+      const about = item => m.stock.pattern?.test(item.title) && item.published && item.published >= since && !used.has(storyKey(item.title));
+      let hits = headlines.filter(about);
+      if (!hits.length) {
+        try { hits = (await providers.searchNews(`"${m.stock.name}"`, { since })).filter(about); } catch { hits = []; }
+      }
+      const seen = new Set();
+      m.headlines = hits.sort((a, b) => stockNewsScore(b) - stockNewsScore(a) || b.published - a.published)
+        .filter(item => !seen.has(storyKey(item.title)) && seen.add(storyKey(item.title))).slice(0, 2);
+      for (const item of m.headlines) used.add(storyKey(item.title));
+      try { m.volumeRatio = (await cached(`quote:${m.stock.providerSymbol || m.stock.symbol}`, 30, () => providers.fetchStock(m.stock))).indicators?.volumeRatio; } catch { /* volume is optional */ }
+    }
+    const moving = new Set(big.map(m => m.stock.symbol));
+    const stockNews = [];
+    for (const item of headlines.filter(item => item.published && t - item.published.getTime() >= 0 && t - item.published.getTime() < ALERT_LOOKBACK_MIN * 60e3 && isStockNews(item))
+      .sort((a, b) => stockNewsScore(b) - stockNewsScore(a))) {
+      const stock = matchStock(item, STOCKS);
+      if (!stock || moving.has(stock.symbol) || state.stocks[stock.symbol] || state.sentKeys[storyKey(item.title)] || stockNews.some(n => n.stock.symbol === stock.symbol)) continue;
+      stockNews.push({ stock, item });
+      if (stockNews.length === 3) break;
+    }
+    if (!big.length && !stockNews.length) return;
+    const text = formatMovers({ movers: big, stockNews });
+    const identity = [...big.map(m => `${m.stock.symbol}:${moveStep(m.changePct)}`), ...stockNews.map(n => storyKey(n.item.title))].sort().join("|");
+    await send(`movers:${date}:${await hash(identity)}`, chatId, async () => `${text}\n\n🕒 ${label(now())} IST${DISCLAIMER}`);
+    state.count++;
+    for (const m of big) { state.moves[`stock:${m.stock.symbol}:${moveStep(m.changePct)}`] = true; for (const h of m.headlines) state.sentKeys[storyKey(h.title)] = true; }
+    for (const { stock, item } of stockNews) { state.stocks[stock.symbol] = true; state.sentKeys[storyKey(item.title)] = true; }
+    await store.put(`alerts:${date}`, state, 2 * 24 * 3600);
+  }
+
+  async function priceAlerts() {
+    if (!marketOpen()) return;
     const alerts = await store.activeAlerts(500);
     // Free-plan subrequest budget: at most 20 symbols and 20 messages per run; the rest wait for the next run.
     const symbols = [...new Set(alerts.map(a => a.provider_symbol))].slice(0, 20);
@@ -216,13 +267,15 @@ export function createService(env, overrides = {}) {
     // Only briefs (2x/day) and important breaking alerts are pushed automatically.
     // Trends are sent only when someone asks with /trending, to avoid flooding users.
     await env.JOBS.send({ kind: "alert", at: job.at, chatId: Number(env.TELEGRAM_CHAT_ID) });
+    // Separate job: scanning ~200 stocks needs its own request budget.
+    await env.JOBS.send({ kind: "movers", at: job.at, chatId: Number(env.TELEGRAM_CHAT_ID) });
   }
-  return { store, reply, tick, send, catchUp, digest, alerts, priceAlerts };
+  return { store, reply, tick, send, catchUp, digest, alerts, movers, priceAlerts };
 }
 
 export async function processJob(job, env, overrides = {}) {
   const validUpdate = job?.kind === "update" && Number.isSafeInteger(job.id) && job.id >= 0 && Number.isSafeInteger(job.chatId) && job.chatId > 0 && typeof job.text === "string" && job.text.length <= 4096;
-  const validTick = ["tick", "trends", "alert", "price-alerts"].includes(job?.kind) && Number.isFinite(job.at) && job.at > 0;
+  const validTick = ["tick", "trends", "alert", "movers", "price-alerts"].includes(job?.kind) && Number.isFinite(job.at) && job.at > 0;
   const validDigest = job?.kind === "digest" && ["morning", "evening"].includes(job.edition) && /^\d{4}-\d{2}-\d{2}$/.test(job.date);
   if ((!validUpdate && !validTick && !validDigest) || (!["tick", "price-alerts"].includes(job.kind) && !Number.isSafeInteger(job.chatId))) {
     console.warn(JSON.stringify({ event: "invalid_queue_job" })); return;
@@ -240,6 +293,7 @@ export async function processJob(job, env, overrides = {}) {
       if (job.kind === "tick") await service.tick(job);
       // "trends" jobs already queued before automatic trend broadcasts were removed are dropped.
       if (job.kind === "alert" && env.BROADCASTS_ENABLED === "true") await service.alerts(job.chatId);
+      if (job.kind === "movers" && env.BROADCASTS_ENABLED === "true") await service.movers(job.chatId);
       if (job.kind === "price-alerts") await service.priceAlerts();
     }
     await service.store.finish(key, claim.token, true);

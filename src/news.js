@@ -84,6 +84,14 @@ export async function fetchNews({ since, keepUndated = false, perCategory = 30 }
   return result;
 }
 
+/** Google News headlines for one search (e.g. a stock name), newest first. */
+export async function searchNews(query, { since } = {}) {
+  const url = `https://news.google.com/rss/search?q=${encodeURIComponent(`${query} when:1d`)}&hl=en-IN&gl=IN&ceid=IN:en`;
+  const items = await fetchFeed({ name: "Google News", url }, "search");
+  return items.filter(n => n.title && (!since || (n.published && n.published >= since)))
+    .sort((a, b) => (b.published?.getTime() || 0) - (a.published?.getTime() || 0));
+}
+
 export function urgencyScore(item) {
   const text = `${item.title} ${item.summary}`;
   return URGENT_KEYWORDS.reduce((s, [re, w]) => (re.test(text) ? s + w : s), 0);
