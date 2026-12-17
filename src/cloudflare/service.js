@@ -3,7 +3,7 @@ import { MENU, splitMessage, telegram } from "./telegram.js";
 import { isGreeting, scheduleAt } from "../automation.js";
 import { fetchStock, formatStockReport, formatTrends, parseMarketRequest, resolveStock, STOCKS } from "../market.js";
 import { fetchNews, isUrgentCandidate, searchNews, storyKey, urgencyScore } from "../news.js";
-import { fetchMoves, formatMovers, isBigMove, isStockNews, matchStock, moveStep, stockNewsScore } from "../movers.js";
+import { fetchMoves, formatDayMovers, formatMovers, isBigMove, isStockNews, matchStock, moveStep, stockNewsScore } from "../movers.js";
 import { fetchPrices, formatSnapshot, pricesForPrompt } from "../prices.js";
 import { aiEnabled, writeDigest, writeAlert, writeStockDebate } from "../ai.js";
 import { MAX_ALERTS_PER_DAY, ALERT_LOOKBACK_MIN, TIMEZONE } from "../config.js";
@@ -21,6 +21,8 @@ export function createService(env, overrides = {}) {
   const now = overrides.now || (() => new Date());
   const providers = { fetchNews, fetchPrices, fetchStock, resolveStock, writeStockDebate, fetchMoves, searchNews, ...overrides.providers };
   const pending = new Map();
+  // Public channel where the briefs and alerts are posted (optional var CHANNEL_LINK, e.g. https://t.me/yourchannel).
+  const channelNote = /^https:\/\/t\.me\/[A-Za-z0-9_]{5,32}$/.test(env.CHANNEL_LINK || "") ? `\n\n📢 Get the daily briefs and alerts: join ${env.CHANNEL_LINK}` : "";
   async function cached(key, ttl, build) {
     if (!pending.has(key)) pending.set(key, (async () => {
       const previous = await store.get(key);
@@ -64,7 +66,12 @@ export function createService(env, overrides = {}) {
         catch { console.warn(JSON.stringify({ event: "digest_ai_fallback", edition })); }
       }
       body ||= Object.entries(recent).map(([category, items]) => `${category.toUpperCase()}\n${items.slice(0, 5).map(item => `• ${item.title}`).join("\n") || "No fresh headlines available."}`).join("\n\n");
-      return `${edition === "morning" ? "🌅 MORNING" : "🌆 EVENING"} MARKET BRIEF\nGenerated ${label(now())} IST\nLate editions use data available at generation time.\n\n${formatSnapshot(snapshot)}\n\n${body}${DISCLAIMER}`;
+      let dayMovers = "";
+      if (edition === "evening") {
+        const headlines = Object.values(allNews).flat().filter(item => item.published && new Date(item.published).getTime() >= now().getTime() - 18 * 3600e3);
+        dayMovers = formatDayMovers(await store.get(`day-moves:${date}`), headlines, STOCKS);
+      }
+      return `${edition === "morning" ? "🌅 MORNING" : "🌆 EVENING"} MARKET BRIEF\nGenerated ${label(now())} IST\nLate editions use data available at generation time.\n\n${formatSnapshot(snapshot)}\n\n${body}${dayMovers ? `\n\n${dayMovers}` : ""}${DISCLAIMER}`;
     }));
   }
   async function catchUp(chatId) {
@@ -145,9 +152,12 @@ export function createService(env, overrides = {}) {
     const date = scheduleAt(now()).date;
     const state = await store.get(`alerts:${date}`) || { sentKeys: {}, moves: {}, count: 0 };
     state.stocks ||= {};
-    if (state.count >= MAX_ALERTS_PER_DAY) return;
     const [allNews, moves] = await Promise.all([news(), providers.fetchMoves(STOCKS)]);
     const t = now().getTime();
+    // Save today's closing-ish moves for the evening brief's "Today's F&O movers" (only fresh quotes count).
+    const today = moves.filter(m => t - m.time < 30 * 60e3 && Number.isFinite(m.changePct));
+    if (today.length >= 50) await store.put(`day-moves:${date}`, today.map(m => ({ symbol: m.stock.symbol, name: m.stock.name, price: m.price, changePct: m.changePct })), 2 * 24 * 3600);
+    if (state.count >= MAX_ALERTS_PER_DAY) return;
     const big = moves.filter(m => t - m.time < 30 * 60e3 && isBigMove(m.changePct) && !state.moves[`stock:${m.stock.symbol}:${moveStep(m.changePct)}`])
       .sort((a, b) => Math.abs(b.changePct) - Math.abs(a.changePct)).slice(0, 3);
     const headlines = Object.values(allNews).flat().map(item => ({ ...item, published: item.published ? new Date(item.published) : null }));
@@ -218,9 +228,9 @@ export function createService(env, overrides = {}) {
     const value = job.text.trim().replace(/^\/(\w+)@\w+/, "/$1").toLowerCase();
     const request = parseMarketRequest(job.text);
     await send(`reply:${job.id}`, job.chatId, async () => {
-      if (isGreeting(job.text)) return WELCOME;
-      if (value === "/help" || value === "help") return HELP;
-      if (value === "/schedule" || value === "schedule") return SCHEDULE;
+      if (isGreeting(job.text)) return WELCOME + channelNote;
+      if (value === "/help" || value === "help") return HELP + channelNote;
+      if (value === "/schedule" || value === "schedule") return SCHEDULE + channelNote;
       if (value === "/status") return "Webhook mode: messages are queued immediately and processed in order. Market data can be delayed/unavailable. Stock levels are conditional reference scenarios, not live option-premium signals. Typing / shows the command menu. Large queues may delay a reply.";
       if (value === "/privacy") return "The bot stores Telegram chat IDs, update IDs, generated replies and delivery progress for up to seven days, with scheduled cleanup. Price alerts you set are kept until they trigger, you delete them, or 30 days pass. Telegram/Cloudflare have their own retention policies. Messages are not used to subscribe you to broadcasts. Avoid sending personal or account information.";
       if (/^(thanks|thank you)[!.\s]*$/i.test(value)) return "You're welcome!";

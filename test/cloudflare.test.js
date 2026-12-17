@@ -364,3 +364,32 @@ test("movers: searches the stock's own news when feeds have none, admits when no
   assert.equal(sent.length, 1, "no mover alerts once 8 alerts went out today");
   await store.put(`alerts:${date}`, null, 0);
 });
+
+test("channel: /start and /help show the channel link only when a valid one is set; evening brief includes today's movers", async () => {
+  const sent = [];
+  const options = { store, now: () => new Date("2026-12-16T19:30:00+05:30"), telegram: async (method, payload) => sent.push(payload), providers: { fetchNews: async () => ({}) } };
+  await processJob({ kind: "update", id: 9101, chatId: 7100, text: "/help" }, { CHANNEL_LINK: "https://t.me/market_news_india" }, options);
+  assert.match(sent.at(-1).text, /join https:\/\/t\.me\/market_news_india$/);
+  await processJob({ kind: "update", id: 9102, chatId: 7101, text: "/help" }, { CHANNEL_LINK: "javascript:alert(1)" }, options);
+  assert.doesNotMatch(sent.at(-1).text, /join/);
+  // Evening brief reads the moves saved by the market-hours scan.
+  const date = scheduleAt(new Date("2026-12-16T19:30:00+05:30")).date;
+  await store.put(`day-moves:${date}`, [{ symbol: "ZYDUSLIFE", name: "Zydus Lifesciences", price: 1333.5, changePct: 6.41 }, { symbol: "PATANJALI", name: "Patanjali Foods", price: 313, changePct: -5.15 }], 3600);
+  const brief = { ...options, providers: { fetchNews: async () => ({}), fetchPrices: async () => [] } };
+  await processJob({ kind: "digest", date, edition: "evening", chatId: -1001234567890 }, {}, brief);
+  const text = sent.filter(p => p.chat_id === -1001234567890).map(p => p.text).join("\n");
+  assert.match(text, /EVENING MARKET BRIEF/);
+  assert.match(text, /🏆 TODAY'S F&O MOVERS\n📈 Top gainers\n• Zydus Lifesciences \+6\.4%[\s\S]*📉 Top losers\n• Patanjali Foods −5\.2%/);
+});
+
+test("movers scan saves today's moves for the evening brief even after the daily alert cap", async () => {
+  const { STOCKS } = await import("../src/market.js");
+  const at = new Date("2026-12-14T15:30:00+05:30"), t = at.getTime(), date = scheduleAt(at).date;
+  await store.put(`alerts:${date}`, { sentKeys: {}, moves: {}, count: 8 }, 3600);
+  const moves = STOCKS.slice(0, 60).map((stock, i) => ({ stock, price: 100 + i, changePct: i / 10, time: t - 60e3 }));
+  await processJob({ kind: "movers", at: Date.now() + 7, chatId: 99 }, { BROADCASTS_ENABLED: "true" }, { store, now: () => at, telegram: async () => { throw new Error("must not send"); }, providers: { fetchNews: async () => ({}), fetchMoves: async () => moves } });
+  const saved = await store.get(`day-moves:${date}`);
+  assert.equal(saved.length, 60);
+  assert.deepEqual(Object.keys(saved[0]).sort(), ["changePct", "name", "price", "symbol"]);
+  await store.put(`alerts:${date}`, null, 0);
+});

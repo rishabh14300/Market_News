@@ -212,3 +212,22 @@ test("stock-news scoring flags real events, not lists or routine moves", async (
   assert.equal(out.length, 19 + 4);
   assert.equal(out[0].changePct, 10);
 });
+
+test("evening brief section lists top F&O gainers and losers with a reason line", async () => {
+  const { formatDayMovers } = await import("../src/movers.js");
+  const moves = [
+    { symbol: "ZYDUSLIFE", name: "Zydus Lifesciences", price: 1333.5, changePct: 6.41 },
+    { symbol: "GLENMARK", name: "Glenmark", price: 3291, changePct: 5.31 },
+    { symbol: "TCS", name: "TCS", price: 4000, changePct: 0.2 },
+    { symbol: "PATANJALI", name: "Patanjali Foods", price: 313, changePct: -5.15 },
+    { symbol: "INFY", name: "Infosys", price: 1500, changePct: -1.1 },
+  ];
+  const headlines = [{ title: "Zydus Lifesciences surges 8% on huge volumes; here's why", source: "BS" }, { title: "Pharma stocks in focus: Zydus Life, Glenmark", source: "CNBC" }];
+  const text = formatDayMovers(moves, headlines, STOCKS, 2);
+  assert.match(text, /^🏆 TODAY'S F&O MOVERS\n📈 Top gainers\n• Zydus Lifesciences \+6\.4% \(₹1,333\.5\)\n   Zydus Lifesciences surges 8%/);
+  assert.match(text, /• Glenmark \+5\.3% \(₹3,291\)\n   Pharma stocks in focus/, "a headline already used is not repeated");
+  assert.match(text, /📉 Top losers\n• Patanjali Foods −5\.2% \(₹313\)\n• Infosys −1\.1%/);
+  assert.doesNotMatch(text, /TCS/, "only the top 2 each side");
+  assert.equal(formatDayMovers([], headlines, STOCKS), "");
+  assert.equal(formatDayMovers(null, headlines, STOCKS), "");
+});

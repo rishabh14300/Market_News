@@ -64,6 +64,32 @@ export function formatMovers({ movers = [], stockNews = [] }) {
   return lines.join("\n");
 }
 
+/**
+ * Evening-brief section: top gainers and losers among F&O stocks today, each with its best matching headline.
+ * moves: [{ symbol, name, price, changePct }]; headlines: news items from the last day.
+ */
+export function formatDayMovers(moves, headlines, stocks, count = 5) {
+  if (!moves?.length) return "";
+  const bySymbol = new Map(stocks.map(s => [s.symbol, s]));
+  const used = new Set();
+  const why = m => {
+    const pattern = bySymbol.get(m.symbol)?.pattern;
+    const best = pattern && headlines.filter(h => pattern.test(h.title) && !used.has(h.title))
+      .sort((a, b) => stockNewsScore(b) - stockNewsScore(a))[0];
+    if (!best) return "";
+    used.add(best.title);
+    return `\n   ${best.title.length > 95 ? `${best.title.slice(0, 92).trimEnd()}…` : best.title}`;
+  };
+  const line = m => `• ${m.name} ${pct(m.changePct)} (${inr(m.price)})${why(m)}`;
+  const sorted = [...moves].sort((a, b) => b.changePct - a.changePct);
+  const up = sorted.filter(m => m.changePct > 0).slice(0, count);
+  const down = sorted.filter(m => m.changePct < 0).reverse().slice(0, count);
+  const lines = ["🏆 TODAY'S F&O MOVERS"];
+  if (up.length) lines.push("📈 Top gainers", ...up.map(line));
+  if (down.length) lines.push("📉 Top losers", ...down.map(line));
+  return lines.length > 1 ? lines.join("\n") : "";
+}
+
 export const isBigMove = changePct => Math.abs(changePct) >= MOVER_PCT;
 // Alert again only if the move grows to the next step (5% → 10% → 15%).
 export const moveStep = changePct => `${Math.sign(changePct)}:${Math.floor(Math.abs(changePct) / MOVER_PCT)}`;
