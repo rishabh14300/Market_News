@@ -1,7 +1,7 @@
 import { fetchStock, formatStockReport, formatTrends, resolveStock } from "./market.js";
 import { fetchNews, isUrgentCandidate, storyKey, urgencyScore } from "./news.js";
 import { fetchPrices, formatSnapshot, pricesForPrompt } from "./prices.js";
-import { aiEnabled, provider, writeAlert, writeDigest } from "./ai.js";
+import { aiEnabled, provider, writeAlert, writeDigest, writeStockDebate } from "./ai.js";
 import { printChatIds, sendTelegram, getUpdates } from "./telegram.js";
 import { catchUpDigests, replyToUpdates, scheduleAt } from "./automation.js";
 import { loadState, saveState } from "./state.js";
@@ -182,6 +182,7 @@ function requestNews() {
 async function marketReply(request) {
   if (request.type === "usage") return "Use /stock followed by an NSE ticker, e.g. /stock HDFCBANK, /stock INFY or /stock RELIANCE. Common names such as HDFC and Infosys also work.";
   if (request.type === "trending") return formatTrends(await requestNews());
+  if (request.type.startsWith("alert")) return "Price alerts work only in the live (Cloudflare) version of this bot.";
   if (request.type === "lookup") {
     const resolution = await resolveStock(request.query);
     if (!resolution.stock) return resolution.message;
@@ -195,7 +196,14 @@ async function marketReply(request) {
     console.warn(`Stock lookup failed (${request.stock.symbol}): ${error.message}`);
     return `Could not verify current NSE equity data for ${request.stock.symbol}. Check the NSE ticker and try /stock SYMBOL again. No entry or options plan is available without verified data.`;
   }
-  return formatStockReport(quote, await requestNews());
+  const report = formatStockReport(quote, await requestNews());
+  if (!aiEnabled()) return report;
+  try {
+    return `${report}\n\n${await writeStockDebate({ report })}`;
+  } catch (error) {
+    console.warn(`Bull vs bear debate failed: ${error.message}`);
+    return report;
+  }
 }
 
 async function runTick() {
@@ -213,7 +221,6 @@ async function runTick() {
     }
   }
   try { await catchUp(); } catch (error) { failures.push(error); }
-  try { await deliver(formatTrends(await requestNews())); } catch (error) { failures.push(error); }
   try { await runAlert(); } catch (error) { failures.push(error); }
   if (failures.length) throw new Error(failures.map(error => error.message).join("; "));
 }

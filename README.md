@@ -101,7 +101,13 @@ Local combined check: `npm run tick`. Offline behavior tests: `npm test`.
 
 ## Trending stocks, sectors and stock requests
 
-Every 10-minute combined check sends a separate stock/sector news-trends update to `TELEGRAM_CHAT_ID`, even if the ranking has not changed or nothing matches. This is independent of the breaking-alert daily limit. Timings depend on GitHub starting the workflow.
+To avoid flooding users, the bot pushes only the two daily briefs and important breaking-news alerts (max 8 a day). Stock/sector trends are **not** broadcast automatically; they are sent only when someone asks with `/trending`.
+
+Users can ask about any of ~200 F&O stocks by name or nickname, even with small typos ("when to buy tata motors", "zomato support", "reliannce"). The reply shows price, trend (50/200-day average), RSI, 52-week range, volume, support/resistance, buy/sell levels and news.
+
+**Price alerts** (Cloudflare mode only): `alert RELIANCE above 1300` messages only that user when the price crosses the level. `/alerts` lists them and `/delalert 3` deletes one. They're checked every 10 minutes in market hours, fire once, and are limited to 10 per user.
+
+`/stock` replies also include a **bull vs bear debate** when an AI key is set: one AI analyst argues why the stock could go up, another why it could go down, both using only the report's price, levels and news, and a third call gives a verdict (Bullish / Bearish / Neutral, with confidence and the level to watch). The debate is cached for an hour per stock, so repeat requests don't use extra AI quota. If the AI is unavailable, the plain report is sent.
 
 - `/trending` or `trending`: get a trends update in your private chat.
 - `HDFC`, `Infosys`, `/stock HDFCBANK`, `/stock RELIANCE`, `/stock INFY`: get an NSE stock report. For other equities, use `/stock NSE_SYMBOL`. HDFC is explicitly interpreted as HDFC Bank.
@@ -109,6 +115,6 @@ Every 10-minute combined check sends a separate stock/sector news-trends update 
 - Scenarios use completed-session high/low with a 0.1% breakout buffer, pivot invalidation and illustrative 1R/2R targets. These rules are not backtested. An incomplete intraday daily candle is excluded. Data older than seven days, invalid ranges or large reference-price inconsistencies suppress the plan.
 - Quotes older than 15 minutes are labelled as reference data, never a live signal. No options-chain data is available: the bot does not verify F&O eligibility or recommend a strike, premium or expiry. All numerical levels refer to the underlying stock. Option premiums can be lost entirely.
 - Trends count distinct India headlines from the previous 24 hours. Stocks use a curated watchlist in `src/market.js`; sectors use keyword matches. This is news attention, not a comprehensive price/volume screener. Multiple articles can cover the same event; counts are not independent confirmations.
-- Other users receive reports only when they request them; automatic trending broadcasts remain directed to the configured chat.
+- Everyone, including the configured chat, receives trend and stock reports only when they request them.
 
 All replies are processed on the next scheduled check. No additional API key is needed for these rule-based reports; Yahoo Finance and individual feeds can be unavailable or delayed.

@@ -37,9 +37,31 @@ export class Store {
       .bind(String(chatId), bucket).first();
     return row.count;
   }
+  // --- Per-user price alerts (one-shot: switched off once triggered; expire after 30 days) ---
+  async addAlert({ chatId, symbol, providerSymbol, name, kind, direction, target, setPrice }) {
+    const row = await this.db.prepare("INSERT INTO price_alerts (chat_id,symbol,provider_symbol,name,kind,direction,target,set_price,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) RETURNING id")
+      .bind(String(chatId), symbol, providerSymbol, name, kind || null, direction, target, setPrice ?? null, Date.now()).first();
+    return row.id;
+  }
+  async listAlerts(chatId) {
+    return (await this.db.prepare("SELECT * FROM price_alerts WHERE chat_id=?1 AND fired_at IS NULL ORDER BY id").bind(String(chatId)).all()).results;
+  }
+  async deleteAlert(chatId, id) {
+    return (await this.db.prepare("DELETE FROM price_alerts WHERE chat_id=?1 AND id=?2 AND fired_at IS NULL").bind(String(chatId), id).run()).meta.changes;
+  }
+  async clearAlerts(chatId) {
+    return (await this.db.prepare("DELETE FROM price_alerts WHERE chat_id=?1 AND fired_at IS NULL").bind(String(chatId)).run()).meta.changes;
+  }
+  async activeAlerts(limit = 500) {
+    return (await this.db.prepare("SELECT * FROM price_alerts WHERE fired_at IS NULL ORDER BY id LIMIT ?1").bind(limit).all()).results;
+  }
+  async markAlertFired(id) {
+    await this.db.prepare("UPDATE price_alerts SET fired_at=?1 WHERE id=?2 AND fired_at IS NULL").bind(Date.now(), id).run();
+  }
   async prune() {
     const cutoff = Date.now() - 7 * 24 * 3600e3;
     await this.db.batch([
+      this.db.prepare("DELETE FROM price_alerts WHERE (fired_at IS NOT NULL AND fired_at<?1) OR created_at<?2").bind(cutoff, Date.now() - 30 * 24 * 3600e3),
       this.db.prepare("DELETE FROM jobs WHERE updated_at<?1").bind(cutoff),
       this.db.prepare("DELETE FROM deliveries WHERE created_at<?1").bind(cutoff),
       this.db.prepare("DELETE FROM cache WHERE expires_at<?1").bind(Date.now()),

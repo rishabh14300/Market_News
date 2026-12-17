@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseMarketRequest, resolveStock, rankTrends, formatTrends, parseStockChart, fetchStock, stockScenarios, formatStockReport } from "../src/market.js";
+import { parseMarketRequest, resolveStock, rankTrends, formatTrends, parseStockChart, fetchStock, stockScenarios, formatStockReport, supportResistance, findKnownStock, computeIndicators, describeIndicators, STOCKS } from "../src/market.js";
+
+const average = values => values.reduce((a, b) => a + b, 0) / values.length;
+const round2 = n => Number(n.toFixed(2));
+const pick = r => ({ type: r.type, symbol: r.stock?.symbol, direction: r.direction, target: r.target });
 import { replyToUpdates } from "../src/automation.js";
 
 const stock = { symbol: "HDFCBANK", name: "HDFC Bank" };
@@ -62,9 +66,87 @@ test("scenario levels use reference range with correctly ordered stops and targe
   assert.ok(plan.call.stop < plan.call.entry && plan.call.entry < plan.call.t1 && plan.call.t1 < plan.call.t2);
   assert.ok(plan.put.stop > plan.put.entry && plan.put.entry > plan.put.t1 && plan.put.t1 > plan.put.t2);
   const text = formatStockReport(quote, {}, now);
-  assert.match(text, /STOCK, not option premiums/);
-  assert.match(text, /No live options chain/);
-  assert.match(text, /No matching news/);
+  assert.match(text, /not option premiums/);
+  assert.match(text, /not investment advice/);
+  assert.match(text, /No fresh news found/);
+});
+
+test("simple stock reply shows price, support/resistance, buy/sell levels and news", () => {
+  const quote = parseStockChart(fixture(), stock, now);
+  // Reference 14 Dec: high 110, low 90, close 100 -> pivot 100, S1 90, S2 80, R1 110, R2 120
+  assert.deepEqual(supportResistance(quote, now), { s1: 90, s2: 80, r1: 110, r2: 120, pivot: 100, referenceDate: "2026-12-14" });
+  const text = formatStockReport(quote, { india: [headline("HDFC Bank wins big order", "LiveMint")] }, now);
+  assert.match(text, /💰 Price: ₹103/);
+  assert.match(text, /🟢 Support: ₹90 \/ ₹80/);
+  assert.match(text, /🔴 Resistance: ₹110 \/ ₹120/);
+  assert.match(text, /📈 Buy idea: only if price goes above ₹110\.11/);
+  assert.match(text, /📉 Sell idea: only if price falls below ₹89\.91/);
+  assert.match(text, /• HDFC Bank wins big order \(LiveMint\)/);
+  assert.ok(text.length < 1200, "reply stays short");
+  // Indices show points, not rupees.
+  assert.doesNotMatch(formatStockReport({ ...quote, symbol: "^NSEI", kind: "index", name: "Nifty 50" }, {}, now), /₹/);
+  // Bad data: no levels instead of made-up ones.
+  assert.equal(supportResistance({ ...quote, price: 20 }, now), null);
+});
+
+test("indicators: trend, RSI, 52-week range and volume in plain words", () => {
+  const day = 24 * 3600e3, start = now.getTime() - 260 * day;
+  // Steady uptrend from 100 to ~229 with rising closes; last session volume is 3x normal.
+  const candles = Array.from({ length: 260 }, (_, i) => ({ time: start + i * day, high: 101 + i * 0.5, low: 99 + i * 0.5, close: 100 + i * 0.5, volume: i === 259 ? 3000 : 1000 }));
+  const ind = computeIndicators(candles, 230, now);
+  assert.equal(ind.sma50, round2(average(candles.slice(-49).map(c => c.close).concat(230))));
+  assert.ok(ind.sma50 > ind.sma200);
+  assert.equal(ind.rsi, 100); // only up-days
+  assert.equal(ind.volumeRatio, 3);
+  const text = describeIndicators(ind, 230).join("\n");
+  assert.match(text, /📈 Trend: Uptrend/);
+  assert.match(text, /RSI 100: overbought/);
+  assert.match(text, /52-week: .* \(near the high\)/);
+  assert.match(text, /Volume: 3× normal \(high\)/);
+  // Too little history: nothing is shown rather than a made-up value.
+  assert.deepEqual(computeIndicators(candles.slice(-5), 230, now), { sma50: null, sma200: null, rsi: null, high52: null, low52: null, volumeRatio: null });
+  assert.deepEqual(describeIndicators(null, 230), []);
+  // A downtrend reads as a downtrend, and oversold RSI says so.
+  const down = candles.map((c, i) => ({ ...c, close: 300 - i * 0.5, high: 301 - i * 0.5, low: 299 - i * 0.5 }));
+  assert.match(describeIndicators(computeIndicators(down, 170, now), 170).join("\n"), /📉 Trend: Downtrend[\s\S]*oversold, may bounce[\s\S]*near the low/);
+});
+
+test("~200 F&O stocks are recognised by ticker, name and nickname", () => {
+  assert.ok(STOCKS.length >= 180);
+  for (const [text, symbol] of [["zomato target", "ETERNAL"], ["when to buy tata motors", "TMPV"], ["adani", "ADANIENT"], ["vodafone idea support", "IDEA"],
+    ["hdfc life", "HDFCLIFE"], ["sbi card", "SBICARD"], ["bajaj auto", "BAJAJ-AUTO"], ["muthot finance", "MUTHOOTFIN"], ["fin nifty view", "NIFTY_FIN_SERVICE.NS"], ["M&M", "M&M"]]) {
+    assert.equal(parseMarketRequest(text)?.stock?.symbol, symbol, text);
+  }
+  // Tickers that are everyday words are not matched on their own.
+  for (const text of ["i have an idea", "oil prices today", "persistent selling by fii", "set sail", "what to buy today"]) assert.equal(parseMarketRequest(text), null, text);
+  // Every entry is usable for headline matching.
+  assert.ok(STOCKS.every(stock => stock.pattern instanceof RegExp && stock.aliases.length));
+  assert.ok(STOCKS.find(s => s.symbol === "ETERNAL").pattern.test("Zomato shares jump 5%"));
+});
+
+test("price alert commands are understood", () => {
+  assert.deepEqual(pick(parseMarketRequest("alert reliance above 1300")), { type: "alert-set", symbol: "RELIANCE", direction: "above", target: 1300 });
+  assert.deepEqual(pick(parseMarketRequest("alert me when tcs goes above ₹4,000")), { type: "alert-set", symbol: "TCS", direction: "above", target: 4000 });
+  assert.deepEqual(pick(parseMarketRequest("notify zomato < 250")), { type: "alert-set", symbol: "ETERNAL", direction: "below", target: 250 });
+  assert.deepEqual(pick(parseMarketRequest("/alert@my_bot HDFC below 900.5")), { type: "alert-set", symbol: "HDFCBANK", direction: "below", target: 900.5 });
+  assert.equal(parseMarketRequest("/alerts").type, "alerts-list");
+  assert.equal(parseMarketRequest("my alerts").type, "alerts-list");
+  assert.deepEqual(parseMarketRequest("/delalert 3"), { type: "alerts-delete", id: 3 });
+  assert.equal(parseMarketRequest("/alert clear").type, "alerts-clear");
+  assert.equal(parseMarketRequest("/alert").type, "alerts-usage");
+  assert.equal(parseMarketRequest("alert reliance").type, "alerts-usage");
+  assert.equal(parseMarketRequest("alert blahblah above 10").type, "alerts-unknown-stock");
+});
+
+test("stock questions in normal sentences and with typos are understood", () => {
+  for (const [text, symbol] of [
+    ["reliance when to buy", "RELIANCE"], ["Should I buy Reliance?", "RELIANCE"], ["reliannce", "RELIANCE"],
+    ["infosis target", "INFY"], ["bank nifty support", "^NSEBANK"], ["nifty view today", "^NSEI"],
+    ["what is support of hdfc bank", "HDFCBANK"], ["sell tata steel?", "TATASTEEL"], ["/stock reliance target", "RELIANCE"],
+  ]) assert.equal(parseMarketRequest(text)?.stock?.symbol, symbol, text);
+  // Everyday chat must not be mistaken for a stock.
+  for (const text of ["fifty people", "it is a good day", "I want to learn trading", "hi", "anything else"]) assert.equal(parseMarketRequest(text), null, text);
+  assert.equal(findKnownStock("a very long message ".repeat(5) + "reliance"), null, "long messages are ignored");
 });
 
 test("stale prices are labelled and unusable ranges suppress numerical plans", () => {
@@ -101,7 +183,7 @@ test("indices and BSE tickers route explicitly; company-name lookup requires dis
   assert.equal(parseMarketRequest("Bank Nifty").stock.providerSymbol, "^NSEBANK");
   assert.equal(parseMarketRequest("Sensex").stock.providerSymbol, "^BSESN");
   assert.equal(parseMarketRequest("/stock RELIANCE.BO").stock.providerSymbol, "RELIANCE.BO");
-  assert.equal(parseMarketRequest("/stock Tata Motors").type, "lookup");
+  assert.equal(parseMarketRequest("/stock Example Company").type, "lookup");
   const fetcher = async () => Response.json({ quotes: [
     { symbol: "EXAMPLE.NS", shortname: "Example", quoteType: "EQUITY", exchange: "NSI" },
     { symbol: "EXAMPLE.BO", shortname: "Example", quoteType: "EQUITY", exchange: "BSE" },

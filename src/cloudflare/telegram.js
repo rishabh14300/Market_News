@@ -38,6 +38,8 @@ export const COMMANDS = [
   { command: "start", description: "Welcome and today's due briefs" },
   { command: "help", description: "Commands and examples" },
   { command: "stock", description: "Indian stock or index: /stock HDFC Bank" },
+  { command: "alert", description: "Price alert: /alert RELIANCE above 1300" },
+  { command: "alerts", description: "See and delete your price alerts" },
   { command: "trending", description: "Stock and sector news attention" },
   { command: "schedule", description: "Daily briefs and alert timings in IST" },
   { command: "status", description: "Bot operation and data limitations" },

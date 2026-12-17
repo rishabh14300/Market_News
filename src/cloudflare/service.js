@@ -4,13 +4,13 @@ import { isGreeting, scheduleAt } from "../automation.js";
 import { fetchStock, formatStockReport, formatTrends, parseMarketRequest, resolveStock } from "../market.js";
 import { fetchNews, isUrgentCandidate, storyKey, urgencyScore } from "../news.js";
 import { fetchPrices, formatSnapshot, pricesForPrompt } from "../prices.js";
-import { aiEnabled, writeDigest, writeAlert } from "../ai.js";
+import { aiEnabled, writeDigest, writeAlert, writeStockDebate } from "../ai.js";
 import { MAX_ALERTS_PER_DAY, ALERT_LOOKBACK_MIN, TIMEZONE } from "../config.js";
 
 const DISCLAIMER = "\n\nEducational market analysis from public data; verify before trading. Not investment advice.";
 const label = now => now.toLocaleString("en-IN", { timeZone: TIMEZONE });
-const HELP = "Commands\n/start — welcome and today's due briefs\n/stock HDFC Bank — stock overview and conditional scenarios\n/stock INFY.NS — exact NSE stock\n/stock RELIANCE.BO — exact BSE stock\n/stock NIFTY or SENSEX — index overview\n/trending — stock and sector news attention\n/schedule — timings in IST\n/status — bot and data information\n/privacy — data retention\n\nYou can also say hi, HDFC, Infosys, Nifty or Sensex. If a company name is ambiguous, choose an exact ticker. No automatic subscription is created by messaging this bot.";
-const SCHEDULE = "Morning brief: 8:45 AM IST. Evening brief: 7:30 PM IST. Breaking-news checks and separate news-trends broadcasts: every 10 minutes to the configured chat. Missed briefs for today are caught up on later runs. Say hi to get today's due briefs in your private chat. Schedules and market-data providers may be delayed.";
+const HELP = "What I can do\n\n📊 Stock view: just type the name\n   reliance · when to buy tata motors · zomato support · nifty view\n   (any of ~200 F&O stocks, Nifty, Bank Nifty, Fin Nifty, Sensex; small spelling mistakes are fine)\n   Shows price, trend, RSI, 52-week range, support/resistance, buy/sell levels, news and a bull vs bear verdict.\n\n🔔 Price alerts: alert RELIANCE above 1300\n   /alerts to see yours · /delalert 3 to delete one\n\n🔥 /trending: stocks and sectors in the news\n🕒 /schedule: brief timings\n/stock INFY.NS or /stock RELIANCE.BO: exact NSE/BSE ticker\n/status · /privacy\n\nFor learning only, not investment advice.";
+const SCHEDULE = "Morning brief: 8:45 AM IST. Evening brief: 7:30 PM IST. Breaking news: checked every 10 minutes, but sent only when something important could move the market (max 8 a day). Stock and sector trends: only when you ask with /trending. Missed briefs for today are caught up on later runs. Say hi to get today's due briefs in your private chat. Schedules and market-data providers may be delayed.";
 const WELCOME = `Hi! I'm your Market News Bot.\n\n${HELP}\n\n${SCHEDULE}`;
 const hash = async value => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))), b => b.toString(16).padStart(2, "0")).join("");
 
@@ -18,7 +18,7 @@ export function createService(env, overrides = {}) {
   const store = overrides.store || new Store(env.DB);
   const api = overrides.telegram || ((method, payload) => telegram(env, method, payload));
   const now = overrides.now || (() => new Date());
-  const providers = { fetchNews, fetchPrices, fetchStock, resolveStock, ...overrides.providers };
+  const providers = { fetchNews, fetchPrices, fetchStock, resolveStock, writeStockDebate, ...overrides.providers };
   const pending = new Map();
   async function cached(key, ttl, build) {
     if (!pending.has(key)) pending.set(key, (async () => {
@@ -81,13 +81,83 @@ export function createService(env, overrides = {}) {
     catch { return "Company lookup is temporarily unavailable. Try an exact ticker such as /stock INFY.NS."; }
     if (!resolution.stock) return resolution.message;
     const stock = resolution.stock;
+    let report;
     try {
       const quote = await cached(`quote:${stock.providerSymbol || stock.symbol}`, 30, () => providers.fetchStock(stock));
-      return formatStockReport(quote, await news(), now());
+      report = formatStockReport(quote, await news(), now());
     } catch {
       return `Price data for ${stock.name || stock.symbol} is temporarily unavailable or could not be verified. Try the exact ticker again later. No trade plan is generated without verified data.`;
     }
+    if (!aiEnabled(env)) return report;
+    try {
+      // One debate per stock per hour: repeat requests reuse it and save AI quota.
+      const hour = Math.floor(now().getTime() / 3600e3);
+      const debate = await cached(`debate:v1:${stock.providerSymbol || stock.symbol}:${hour}`, 3600, () => providers.writeStockDebate({ report }, env));
+      return `${report}\n\n${debate}`;
+    } catch {
+      console.warn(JSON.stringify({ event: "debate_ai_fallback" }));
+      return `${report}\n\n(Bull vs bear debate is unavailable right now. Try again in a few minutes.)`;
+    }
   }
+  const fmt = (value, kind) => `${kind === "index" ? "" : "₹"}${Number(value).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+  const ALERT_HELP = "🔔 Price alerts\nSet: alert RELIANCE above 1300\nSet: alert HDFC below 900\nSee yours: /alerts\nDelete one: /delalert 3\nDelete all: /alert clear\n\nI check every 10 minutes during market hours (9:15 AM–3:30 PM IST, Mon–Fri) and message only you. Each alert works once, then switches off. Max 10 alerts; unused ones expire after 30 days.";
+
+  async function alertReply(request, chatId) {
+    if (request.type === "alerts-usage") return ALERT_HELP;
+    if (request.type === "alerts-unknown-stock") return `I couldn't find "${request.query.slice(0, 40)}". Try the NSE name or ticker, e.g. alert RELIANCE above 1300.`;
+    if (request.type === "alerts-list") {
+      const alerts = await store.listAlerts(chatId);
+      if (!alerts.length) return "You have no price alerts.\n\nSet one like this: alert RELIANCE above 1300";
+      return `🔔 Your price alerts\n${alerts.map(a => `#${a.id} ${a.name} ${a.direction} ${fmt(a.target, a.kind)}`).join("\n")}\n\nDelete one: /delalert ${alerts[0].id} · Delete all: /alert clear`;
+    }
+    if (request.type === "alerts-delete") return (await store.deleteAlert(chatId, request.id)) ? `Deleted alert #${request.id}.` : `No active alert #${request.id}. See yours with /alerts.`;
+    if (request.type === "alerts-clear") { const n = await store.clearAlerts(chatId); return n ? `Deleted ${n} alert(s).` : "You have no price alerts."; }
+
+    // alert-set: check the current price first so the alert makes sense.
+    const { stock, direction, target } = request;
+    if ((await store.listAlerts(chatId)).length >= 10) return "You already have 10 alerts (the maximum). Delete one first: /alerts";
+    let quote;
+    try { quote = await cached(`quote:${stock.providerSymbol || stock.symbol}`, 30, () => providers.fetchStock(stock)); }
+    catch { return `I couldn't check the price of ${stock.name} right now, so the alert was not set. Please try again in a few minutes.`; }
+    const kind = quote.kind || stock.kind;
+    if (direction === "above" ? quote.price >= target : quote.price <= target) {
+      return `${quote.name} is already ${direction} ${fmt(target, kind)} (now ${fmt(quote.price, kind)}). Pick a level ${direction} the current price.`;
+    }
+    if (target > quote.price * 1.5 || target < quote.price * 0.5) {
+      return `${fmt(target, kind)} is very far from the current price (${fmt(quote.price, kind)}). Please check the number.`;
+    }
+    const id = await store.addAlert({ chatId, symbol: quote.symbol, providerSymbol: quote.providerSymbol, name: quote.name, kind, direction, target, setPrice: quote.price });
+    return `🔔 Alert #${id} set\nI'll message you when ${quote.name} goes ${direction} ${fmt(target, kind)}.\nNow: ${fmt(quote.price, kind)}\n\nSee all: /alerts · Delete: /delalert ${id}`;
+  }
+
+  /** Checks saved price alerts (market hours only) and messages each user whose level was crossed. */
+  async function priceAlerts() {
+    const ist = new Date(now().toLocaleString("en-US", { timeZone: TIMEZONE }));
+    const minutes = ist.getHours() * 60 + ist.getMinutes();
+    if (ist.getDay() === 0 || ist.getDay() === 6 || minutes < 9 * 60 + 15 || minutes > 15 * 60 + 40) return;
+    const alerts = await store.activeAlerts(500);
+    // Free-plan subrequest budget: at most 20 symbols and 20 messages per run; the rest wait for the next run.
+    const symbols = [...new Set(alerts.map(a => a.provider_symbol))].slice(0, 20);
+    let messages = 0;
+    for (const providerSymbol of symbols) {
+      const sample = alerts.find(a => a.provider_symbol === providerSymbol);
+      let quote;
+      try { quote = await cached(`quote:${providerSymbol}`, 30, () => providers.fetchStock({ symbol: sample.symbol, providerSymbol, name: sample.name, kind: sample.kind })); }
+      catch { continue; }
+      if (!Number.isFinite(quote.price) || now().getTime() - quote.marketTime > 30 * 60e3) continue; // never fire on stale prices
+      for (const a of alerts.filter(item => item.provider_symbol === providerSymbol)) {
+        if (!(a.direction === "above" ? quote.price >= a.target : quote.price <= a.target) || messages >= 20) continue;
+        messages++;
+        try {
+          await send(`palert:${a.id}`, Number(a.chat_id), async () => `🔔 Price alert\n${a.name} is now ${fmt(quote.price, a.kind)}, ${a.direction} your level ${fmt(a.target, a.kind)}.\n🕒 ${label(now())} IST\n\nSend "${a.name}" for the full view. This alert is now off.`);
+        } catch (error) {
+          if (!error.permanent) throw error; // retry later; already-sent alerts are not repeated
+        }
+        await store.markAlertFired(a.id);
+      }
+    }
+  }
+
   async function reply(job) {
     const count = await cached(`rate-job:${job.id}`, 24 * 3600, () => store.allow(job.chatId));
     if (count > 6) {
@@ -101,9 +171,10 @@ export function createService(env, overrides = {}) {
       if (value === "/help" || value === "help") return HELP;
       if (value === "/schedule" || value === "schedule") return SCHEDULE;
       if (value === "/status") return "Webhook mode: messages are queued immediately and processed in order. Market data can be delayed/unavailable. Stock levels are conditional reference scenarios, not live option-premium signals. Typing / shows the command menu. Large queues may delay a reply.";
-      if (value === "/privacy") return "The bot stores Telegram chat IDs, update IDs, generated replies and delivery progress for up to seven days, with scheduled cleanup. Telegram/Cloudflare have their own retention policies. Messages are not used to subscribe you to broadcasts. Avoid sending personal or account information.";
+      if (value === "/privacy") return "The bot stores Telegram chat IDs, update IDs, generated replies and delivery progress for up to seven days, with scheduled cleanup. Price alerts you set are kept until they trigger, you delete them, or 30 days pass. Telegram/Cloudflare have their own retention policies. Messages are not used to subscribe you to broadcasts. Avoid sending personal or account information.";
       if (/^(thanks|thank you)[!.\s]*$/i.test(value)) return "You're welcome!";
       if (request?.type === "trending") return formatTrends(await news(), now());
+      if (request?.type?.startsWith("alert")) return alertReply(request, job.chatId);
       if (request) return stockReply(request);
       return `I can help with Indian stocks, indices and market news. Try /stock followed by a company name, /trending, or /help. I don't support general conversation or execute trades.`;
     }, isGreeting(job.text));
@@ -138,19 +209,22 @@ export function createService(env, overrides = {}) {
   }
   async function tick(job) {
     await store.prune();
+    // Price alerts are requested by users themselves, so they run even when broadcasts are off.
+    await env.JOBS.send({ kind: "price-alerts", at: job.at });
     if (env.BROADCASTS_ENABLED !== "true" || !env.TELEGRAM_CHAT_ID) return;
     await catchUp(env.TELEGRAM_CHAT_ID);
-    await env.JOBS.send({ kind: "trends", at: job.at, chatId: Number(env.TELEGRAM_CHAT_ID) });
+    // Only briefs (2x/day) and important breaking alerts are pushed automatically.
+    // Trends are sent only when someone asks with /trending, to avoid flooding users.
     await env.JOBS.send({ kind: "alert", at: job.at, chatId: Number(env.TELEGRAM_CHAT_ID) });
   }
-  return { store, reply, tick, send, catchUp, digest, alerts, trends: job => send(`trends:${job.at}`, job.chatId, async () => formatTrends(await news(), now())) };
+  return { store, reply, tick, send, catchUp, digest, alerts, priceAlerts };
 }
 
 export async function processJob(job, env, overrides = {}) {
   const validUpdate = job?.kind === "update" && Number.isSafeInteger(job.id) && job.id >= 0 && Number.isSafeInteger(job.chatId) && job.chatId > 0 && typeof job.text === "string" && job.text.length <= 4096;
-  const validTick = ["tick", "trends", "alert"].includes(job?.kind) && Number.isFinite(job.at) && job.at > 0;
+  const validTick = ["tick", "trends", "alert", "price-alerts"].includes(job?.kind) && Number.isFinite(job.at) && job.at > 0;
   const validDigest = job?.kind === "digest" && ["morning", "evening"].includes(job.edition) && /^\d{4}-\d{2}-\d{2}$/.test(job.date);
-  if ((!validUpdate && !validTick && !validDigest) || (job.kind !== "tick" && !Number.isSafeInteger(job.chatId))) {
+  if ((!validUpdate && !validTick && !validDigest) || (!["tick", "price-alerts"].includes(job.kind) && !Number.isSafeInteger(job.chatId))) {
     console.warn(JSON.stringify({ event: "invalid_queue_job" })); return;
   }
   const service = createService(env, overrides);
@@ -164,8 +238,9 @@ export async function processJob(job, env, overrides = {}) {
     else if (validDigest && job.date === scheduleAt(overrides.now?.() || new Date()).date) await service.digest(job.edition, job.chatId);
     else if (validTick && Math.abs(Date.now() - job.at) < 30 * 60e3) {
       if (job.kind === "tick") await service.tick(job);
-      if (job.kind === "trends" && env.BROADCASTS_ENABLED === "true") await service.trends(job);
+      // "trends" jobs already queued before automatic trend broadcasts were removed are dropped.
       if (job.kind === "alert" && env.BROADCASTS_ENABLED === "true") await service.alerts(job.chatId);
+      if (job.kind === "price-alerts") await service.priceAlerts();
     }
     await service.store.finish(key, claim.token, true);
   } catch (error) {

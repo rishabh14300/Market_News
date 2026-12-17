@@ -1,0 +1,92 @@
+// NSE F&O stocks the bot recognises by name, ticker or common nickname.
+// Format: [NSE symbol, display name, extra aliases separated by "|"].
+// Every symbol here was checked against Yahoo Finance (<SYMBOL>.NS) when added.
+// The ticker itself and the cleaned display name are added as aliases automatically,
+// except tickers that are everyday English words (see NOT_ALIASES).
+const RAW = [
+  ["ADANIENT", "Adani Enterprises", "adani|adani ent"], ["ADANIPORTS", "Adani Ports", "adani port"],
+  ["ADANIGREEN", "Adani Green Energy", "adani green"], ["ADANIPOWER", "Adani Power", ""],
+  ["ADANIENSOL", "Adani Energy Solutions", "adani energy"], ["APOLLOHOSP", "Apollo Hospitals", "apollo hospital"],
+  ["ASIANPAINT", "Asian Paints", "asian paint"], ["AXISBANK", "Axis Bank", "axis"],
+  ["BAJAJ-AUTO", "Bajaj Auto", "bajajauto"], ["BAJAJFINSV", "Bajaj Finserv", ""],
+  ["BPCL", "Bharat Petroleum", ""], ["BRITANNIA", "Britannia", ""], ["CIPLA", "Cipla", ""],
+  ["COALINDIA", "Coal India", ""], ["DIVISLAB", "Divi's Laboratories", "divis lab|divis"],
+  ["DRREDDY", "Dr Reddy's Laboratories", "dr reddy|dr reddys|drreddys"], ["EICHERMOT", "Eicher Motors", "eicher|royal enfield"],
+  ["GRASIM", "Grasim", ""], ["HCLTECH", "HCL Technologies", "hcl tech|hcl"], ["HDFCLIFE", "HDFC Life", ""],
+  ["HEROMOTOCO", "Hero MotoCorp", "hero motocorp|hero moto"], ["HINDALCO", "Hindalco", ""],
+  ["HINDUNILVR", "Hindustan Unilever", "hul"], ["INDUSINDBK", "IndusInd Bank", "indusind"],
+  ["JSWSTEEL", "JSW Steel", ""], ["KOTAKBANK", "Kotak Mahindra Bank", "kotak|kotak bank"],
+  ["M&M", "Mahindra & Mahindra", "mahindra|mahindra and mahindra|m and m"], ["NESTLEIND", "Nestle India", "nestle"],
+  ["NTPC", "NTPC", ""], ["ONGC", "ONGC", ""], ["POWERGRID", "Power Grid", ""], ["SBILIFE", "SBI Life", ""],
+  ["SHRIRAMFIN", "Shriram Finance", "shriram"], ["TATACONSUM", "Tata Consumer", "tata consumer products"],
+  ["TECHM", "Tech Mahindra", ""], ["TITAN", "Titan", ""], ["ULTRACEMCO", "UltraTech Cement", "ultratech"],
+  ["TRENT", "Trent", ""], ["BEL", "Bharat Electronics", ""], ["JIOFIN", "Jio Financial Services", "jio financial|jio finance"],
+  ["ETERNAL", "Eternal (Zomato)", "zomato|eternal ltd"], ["TMPV", "Tata Motors", "tata motors|tatamotors|tata motor"],
+  ["HDFCAMC", "HDFC AMC", ""], ["ICICIGI", "ICICI Lombard", ""], ["SBICARD", "SBI Card", "sbi cards"],
+  ["BANKBARODA", "Bank of Baroda", ""], ["PNB", "Punjab National Bank", ""], ["CANBK", "Canara Bank", ""],
+  ["UNIONBANK", "Union Bank of India", "union bank"], ["INDIANB", "Indian Bank", ""], ["FEDERALBNK", "Federal Bank", ""],
+  ["IDFCFIRSTB", "IDFC First Bank", "idfc first|idfc bank"], ["AUBANK", "AU Small Finance Bank", "au bank"],
+  ["BANDHANBNK", "Bandhan Bank", "bandhan"], ["YESBANK", "Yes Bank", ""], ["RBLBANK", "RBL Bank", ""],
+  ["IDEA", "Vodafone Idea", "vodafone|voda idea"], ["INDUSTOWER", "Indus Towers", ""], ["TATAPOWER", "Tata Power", ""],
+  ["TATACOMM", "Tata Communications", ""], ["TATAELXSI", "Tata Elxsi", ""], ["TATACHEM", "Tata Chemicals", ""],
+  ["VEDL", "Vedanta", ""], ["NMDC", "NMDC", ""], ["SAIL", "SAIL", "steel authority of india|sail share|sail stock"],
+  ["NATIONALUM", "National Aluminium", "nalco"], ["HINDZINC", "Hindustan Zinc", ""],
+  ["JINDALSTEL", "Jindal Steel", "jindal steel and power|jspl"], ["IOC", "Indian Oil", "indian oil corporation"],
+  ["GAIL", "GAIL", ""], ["HINDPETRO", "HPCL", "hindustan petroleum"], ["PETRONET", "Petronet LNG", ""],
+  ["OIL", "Oil India", ""], ["IGL", "Indraprastha Gas", ""], ["MGL", "Mahanagar Gas", ""],
+  ["LICI", "LIC", "life insurance corporation"], ["IRCTC", "IRCTC", ""], ["IRFC", "IRFC", ""], ["RVNL", "Rail Vikas Nigam", ""],
+  ["HAL", "Hindustan Aeronautics", ""], ["BHEL", "BHEL", ""], ["RECLTD", "REC", "rec limited|rec ltd"],
+  ["PFC", "Power Finance Corporation", ""], ["NHPC", "NHPC", ""], ["TORNTPOWER", "Torrent Power", ""],
+  ["TORNTPHARM", "Torrent Pharma", ""], ["CHOLAFIN", "Cholamandalam Finance", "chola|cholamandalam"],
+  ["MUTHOOTFIN", "Muthoot Finance", "muthoot"], ["MANAPPURAM", "Manappuram Finance", ""],
+  ["LICHSGFIN", "LIC Housing Finance", "lic housing"], ["M&MFIN", "Mahindra Finance", "m&m finance"],
+  ["LTF", "L&T Finance", "lt finance"], ["ABCAPITAL", "Aditya Birla Capital", ""], ["POLICYBZR", "PB Fintech", "policybazaar|policy bazaar"],
+  ["PAYTM", "Paytm", "one97"], ["NYKAA", "Nykaa", ""], ["DMART", "Avenue Supermarts", "d mart"],
+  ["INDIGO", "InterGlobe Aviation", "interglobe"], ["HAVELLS", "Havells", ""], ["VOLTAS", "Voltas", ""],
+  ["DIXON", "Dixon Technologies", ""], ["POLYCAB", "Polycab", ""], ["SIEMENS", "Siemens", ""], ["ABB", "ABB India", ""],
+  ["CUMMINSIND", "Cummins India", "cummins"], ["BHARATFORG", "Bharat Forge", ""], ["TVSMOTOR", "TVS Motor", "tvs"],
+  ["ASHOKLEY", "Ashok Leyland", ""], ["TIINDIA", "Tube Investments", ""], ["MOTHERSON", "Samvardhana Motherson", ""],
+  ["BOSCHLTD", "Bosch", ""], ["MRF", "MRF", ""], ["BALKRISIND", "Balkrishna Industries", "bkt"],
+  ["APOLLOTYRE", "Apollo Tyres", ""], ["EXIDEIND", "Exide Industries", "exide"], ["ESCORTS", "Escorts Kubota", ""],
+  ["DLF", "DLF", ""], ["GODREJPROP", "Godrej Properties", ""], ["OBEROIRLTY", "Oberoi Realty", "oberoi"],
+  ["LODHA", "Lodha Developers", "lodha|macrotech"], ["PRESTIGE", "Prestige Estates", ""], ["PHOENIXLTD", "Phoenix Mills", ""],
+  ["AMBUJACEM", "Ambuja Cements", "ambuja"], ["ACC", "ACC", ""], ["SHREECEM", "Shree Cement", ""],
+  ["DALBHARAT", "Dalmia Bharat", "dalmia"], ["JKCEMENT", "JK Cement", ""], ["PIDILITIND", "Pidilite", ""],
+  ["BERGEPAINT", "Berger Paints", ""], ["DABUR", "Dabur", ""], ["MARICO", "Marico", ""],
+  ["GODREJCP", "Godrej Consumer", ""], ["COLPAL", "Colgate-Palmolive", "colgate"], ["UNITDSPR", "United Spirits", ""],
+  ["JUBLFOOD", "Jubilant FoodWorks", "jubilant food|dominos"], ["PAGEIND", "Page Industries", ""],
+  ["VBL", "Varun Beverages", ""], ["LUPIN", "Lupin", ""], ["AUROPHARMA", "Aurobindo Pharma", "aurobindo"],
+  ["ALKEM", "Alkem", ""], ["BIOCON", "Biocon", ""], ["GLENMARK", "Glenmark", ""], ["ZYDUSLIFE", "Zydus Lifesciences", "zydus"],
+  ["MANKIND", "Mankind Pharma", ""], ["LAURUSLABS", "Laurus Labs", ""], ["MAXHEALTH", "Max Healthcare", ""],
+  ["FORTIS", "Fortis Healthcare", "fortis"], ["LALPATHLAB", "Dr Lal PathLabs", "lal pathlabs|lal path labs"],
+  ["PERSISTENT", "Persistent Systems", ""], ["COFORGE", "Coforge", ""], ["MPHASIS", "Mphasis", ""],
+  ["OFSS", "Oracle Financial Services", ""], ["KPITTECH", "KPIT Technologies", "kpit"], ["NAUKRI", "Info Edge", ""],
+  ["CDSL", "CDSL", ""], ["BSE", "BSE Ltd", "bse limited|bse share|bse stock"], ["MCX", "MCX", "multi commodity exchange"],
+  ["ANGELONE", "Angel One", ""], ["CAMS", "CAMS", "computer age management services|cams share|cams stock"], ["IEX", "Indian Energy Exchange", ""], ["PIIND", "PI Industries", ""],
+  ["UPL", "UPL", ""], ["SRF", "SRF", ""], ["DEEPAKNTR", "Deepak Nitrite", ""], ["NAVINFLUOR", "Navin Fluorine", ""],
+  ["COROMANDEL", "Coromandel International", "coromandel"], ["CHAMBLFERT", "Chambal Fertilisers", ""],
+  ["CONCOR", "Container Corporation", ""], ["DELHIVERY", "Delhivery", ""], ["GMRAIRPORT", "GMR Airports", "gmr"],
+  ["JSWENERGY", "JSW Energy", ""], ["SUZLON", "Suzlon", ""], ["CGPOWER", "CG Power", ""], ["KEI", "KEI Industries", ""],
+  ["APLAPOLLO", "APL Apollo", ""], ["ASTRAL", "Astral", ""], ["SUPREMEIND", "Supreme Industries", ""],
+  ["KALYANKJIL", "Kalyan Jewellers", ""], ["MAZDOCK", "Mazagon Dock", "mazagon"], ["BDL", "Bharat Dynamics", ""],
+  ["SOLARINDS", "Solar Industries", ""], ["HUDCO", "HUDCO", ""], ["NBCC", "NBCC", ""], ["PATANJALI", "Patanjali Foods", "patanjali"],
+];
+
+// Tickers that are everyday words: only their longer aliases ("oil india", "vodafone idea") are used.
+const NOT_ALIASES = new Set(["oil", "idea", "sail", "eternal", "mankind", "escorts", "prestige", "persistent", "bse", "cams", "kalyan"]);
+
+const cleanName = name => name.toLowerCase().replace(/\([^)]*\)/g, " ").replace(/'/g, "").replace(/\s+/g, " ").trim();
+const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export const FNO_STOCKS = RAW.map(([symbol, name, extra]) => {
+  const aliases = new Set([cleanName(name), ...extra.split("|").filter(Boolean)]);
+  const ticker = symbol.toLowerCase();
+  if (!NOT_ALIASES.has(ticker)) aliases.add(ticker);
+  for (const word of NOT_ALIASES) aliases.delete(word);
+  const list = [...aliases];
+  if (!list.length) throw new Error(`${symbol} has no usable aliases`); // an empty list would match every headline
+  // Headline matching: names/aliases of 3+ characters as whole words.
+  const words = list.filter(alias => alias.length >= 3).map(alias => `\\b${escape(alias)}\\b`);
+  const pattern = words.length ? new RegExp(words.join("|"), "i") : /(?!)/;
+  return { symbol, name, aliases: list, pattern };
+});

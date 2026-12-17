@@ -10,7 +10,9 @@ This is a separate deployment for `D:\Projects\Market_News`. It replaces the Git
 - `/start`, `/help`, `/stock`, `/trending`, `/schedule`, `/status`, `/privacy`, command suggestions and a persistent welcome keyboard.
 - Indian company-name lookup, explicit NSE `.NS` and BSE `.BO` tickers, Nifty, Bank Nifty and Sensex. Ambiguous matches require a ticker selection. Plain unknown company names should be prefixed with `/stock`.
 - Cron checks every 10 minutes, plus an 8:45 AM IST trigger. The 7:30 PM IST evening brief coincides with a 10-minute check. Later checks catch up today's missing editions.
-- Separate news-trend broadcast on every 10-minute check, even if unchanged. Breaking alerts remain conditional and capped separately.
+- Per-user price alerts (`alert RELIANCE above 1300`, `/alerts`, `/delalert N`): stored in D1, checked every 10 minutes on weekdays 9:15 AM–3:40 PM IST, fired once to the person who set them, only on quotes under 30 minutes old. Max 10 per person; unused alerts expire after 30 days. Each run checks at most 20 symbols to stay within free-plan subrequest limits.
+- ~200 NSE F&O stocks (`src/stocks.js`) plus Nifty, Bank Nifty, Fin Nifty and Sensex are recognised by name, ticker, nickname or small typo. `/stock` shows trend (50/200-day average), RSI, 52-week range, volume, support/resistance and buy/sell levels.
+- Automatic pushes are limited to the two daily briefs and conditional breaking alerts (capped per day). News trends are sent only on `/trending`; `/stock` adds an hourly-cached AI bull vs bear debate when an AI key is configured.
 
 ## 1. Account and local dependencies
 
@@ -87,6 +89,17 @@ npm run worker:deploy
 ```
 
 Cloudflare cron changes can take time to propagate. Verify the first cron event and queued deliveries in Cloudflare; scheduling is not a hard real-time guarantee.
+
+## Updating an existing deployment
+
+When `migrations/` has a new file (e.g. `0002_price_alerts.sql` for price alerts), apply it **before** deploying the new code:
+
+```powershell
+npm run worker:migrate
+npm test
+npm run worker:deploy
+npm run webhook:register   # refreshes the Telegram command menu (/alert, /alerts)
+```
 
 ## Operations and recovery
 

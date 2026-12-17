@@ -10,6 +10,12 @@ import { createService, processJob } from "../src/cloudflare/service.js";
 import { splitMessage, telegram, TelegramError } from "../src/cloudflare/telegram.js";
 
 const SECRET = "test_" + "x".repeat(40);
+// Apply every migration in order, like `wrangler d1 migrations apply`.
+async function migrate(db) {
+  for (const file of fs.readdirSync("migrations").filter(name => name.endsWith(".sql")).sort()) {
+    for (const sql of fs.readFileSync(`migrations/${file}`, "utf8").replace(/^\uFEFF/, "").split(";").filter(value => value.trim())) await db.prepare(sql).run();
+  }
+}
 const update = (id = 1, text = "hi", chatId = 42) => ({ update_id: id, message: { chat: { id: chatId, type: "private" }, text } });
 const request = (body, secret = SECRET, headers = {}) => new Request("https://example.com/telegram/webhook", { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Bot-Api-Secret-Token": secret, ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
 
@@ -49,7 +55,7 @@ let mf, store;
 before(async () => {
   mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok"); } }', compatibilityDate: "2026-12-15", d1Databases: ["DB"] }));
   const db = await mf.getD1Database("DB");
-  for (const sql of fs.readFileSync("migrations/0001_bot.sql", "utf8").replace(/^\uFEFF/, "").split(";").filter(value => value.trim())) await db.prepare(sql).run();
+  await migrate(db);
   store = new Store(db);
 });
 after(async () => { await mf?.dispose(); });
@@ -116,7 +122,7 @@ test("Worker bundle executes authenticated webhook, D1 and queue delivery in wor
   }));
   try {
     const db = await runtime.getD1Database("DB");
-    for (const sql of fs.readFileSync("migrations/0001_bot.sql", "utf8").replace(/^\uFEFF/, "").split(";").filter(value => value.trim())) await db.prepare(sql).run();
+    await migrate(db);
     assert.equal((await runtime.dispatchFetch("https://example.com/health")).status, 200);
     const call = () => runtime.dispatchFetch("https://example.com/telegram/webhook", { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Bot-Api-Secret-Token": SECRET }, body: JSON.stringify(update(500, "/help")) });
     assert.equal((await call()).status, 200);
@@ -124,7 +130,7 @@ test("Worker bundle executes authenticated webhook, D1 and queue delivery in wor
       if ((await db.prepare("SELECT status FROM jobs WHERE key='update:500'").first())?.status === "done") break;
       await new Promise(resolve => setTimeout(resolve, 50));
     }
-    assert.equal(sent.length, 1); assert.match(sent[0].text, /Commands/);
+    assert.equal(sent.length, 1); assert.match(sent[0].text, /What I can do/);
     await call(); await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(sent.length, 1);
     // Exercise welcome -> queue -> due briefs with real D1 and no provider network.
@@ -155,17 +161,130 @@ test("persistent per-person daily brief jobs skip duplicates and keep recipients
   assert.match(sent[0].text, /MORNING/); assert.match(sent[2].text, /EVENING/);
 });
 
-test("each scheduled trends job produces a separate update and replay is skipped", async () => {
-  const sent = [], options = { store, telegram: async (method, payload) => sent.push(payload), providers: { fetchNews: async () => ({}) } };
-  const job = { kind: "trends", at: Date.now(), chatId: 800 };
-  await processJob(job, { BROADCASTS_ENABLED: "true" }, options);
-  await processJob(job, { BROADCASTS_ENABLED: "true" }, options);
-  await processJob({ ...job, at: job.at + 1 }, { BROADCASTS_ENABLED: "true" }, options);
-  assert.equal(sent.length, 2); assert.match(sent[0].text, /NEWS TRENDS/);
+test("scheduled ticks queue price-alert and breaking-news checks, never a trends broadcast", async () => {
+  const jobs = [], sent = [];
+  // 08:00 IST: no brief is due yet, so the only queued job should be the alert check.
+  const options = { store, now: () => new Date("2026-12-15T08:00:00+05:30"), telegram: async (method, payload) => sent.push(payload), providers: { fetchNews: async () => ({}) } };
+  await processJob({ kind: "tick", at: Date.now() }, { BROADCASTS_ENABLED: "true", TELEGRAM_CHAT_ID: "42", JOBS: { send: async job => jobs.push(job) } }, options);
+  assert.deepEqual(jobs.map(job => job.kind), ["price-alerts", "alert"]);
+  // A "trends" job queued before this change must be dropped, not sent.
+  await processJob({ kind: "trends", at: Date.now(), chatId: 800 }, { BROADCASTS_ENABLED: "true" }, options);
+  assert.equal(sent.length, 0);
+});
+
+test("/stock adds a bull vs bear debate, reuses it within the hour, and degrades gracefully", async () => {
+  const sent = [];
+  let debates = 0;
+  const quote = stock => ({ ...stock, providerSymbol: `${stock.symbol}.NS`, kind: "stock", name: stock.name || stock.symbol, price: 1000, marketTime: Date.now(), reference: null });
+  const options = (writeStockDebate) => ({ store, telegram: async (method, payload) => sent.push(payload),
+    providers: { fetchNews: async () => ({}), fetchStock: async stock => quote(stock), writeStockDebate } });
+  const debate = async ({ report }) => { debates++; assert.match(report, /💰 Price:/); return "⚔️ Bull vs Bear\n🐂 up\n🐻 down\n⚖️ Verdict: Neutral"; };
+
+  await processJob({ kind: "update", id: 900, chatId: 900, text: "HDFC" }, { GROQ_API_KEY: "test" }, options(debate));
+  // A natural question with a typo hits the same stock and reuses the cached debate.
+  await processJob({ kind: "update", id: 901, chatId: 901, text: "when to buy hdfc bnak?" }, { GROQ_API_KEY: "test" }, options(debate));
+  assert.equal(debates, 1, "second request in the same hour reuses the cached debate");
+  assert.match(sent[0].text, /HDFC/); assert.match(sent[0].text, /Bull vs Bear/); assert.match(sent[1].text, /Bull vs Bear/);
+
+  await processJob({ kind: "update", id: 902, chatId: 902, text: "Infosys" }, { GROQ_API_KEY: "test" }, options(async () => { throw new Error("Groq down"); }));
+  assert.match(sent[2].text, /💰 Price:/); assert.match(sent[2].text, /debate is unavailable/);
+
+  await processJob({ kind: "update", id: 903, chatId: 903, text: "Infosys" }, {}, options(async () => assert.fail("no AI key: no debate")));
+  assert.doesNotMatch(sent[3].text, /Bull vs Bear|debate/);
 });
 
 test("old scheduled ticks are discarded instead of broadcasting an overdue backlog", async () => {
   const jobs = [];
   await processJob({ kind: "tick", at: Date.now() - 3600e3 }, { BROADCASTS_ENABLED: "true", TELEGRAM_CHAT_ID: "42", JOBS: { send: async job => jobs.push(job) } }, { store });
   assert.equal(jobs.length, 0);
+});
+
+// ---------------- Price alerts ----------------
+const MARKET_OPEN = new Date("2026-12-16T11:00:00+05:30"); // Wednesday, market hours
+const alertOptions = (sent, price, overrides = {}) => ({
+  store, now: () => overrides.now || MARKET_OPEN, telegram: overrides.telegram || (async (method, payload) => sent.push(payload)),
+  providers: { fetchNews: async () => ({}), fetchStock: async stock => ({ ...stock, providerSymbol: stock.providerSymbol || `${stock.symbol}.NS`, kind: stock.kind || "stock", name: stock.name, price: typeof price === "function" ? price() : price, marketTime: (overrides.now || MARKET_OPEN).getTime() - 60e3, reference: null }) },
+});
+let alertUpdate = 5000;
+const say = (chatId, text, options) => processJob({ kind: "update", id: alertUpdate++, chatId, text }, {}, options);
+
+test("price alerts: set, list, delete and clear only touch the sender's own alerts", async () => {
+  const sent = [], options = alertOptions(sent, 1244);
+  await say(7001, "alert reliance above 1300", options);
+  assert.match(sent.at(-1).text, /Alert #\d+ set/); assert.match(sent.at(-1).text, /above ₹1,300/); assert.match(sent.at(-1).text, /Now: ₹1,244/);
+  await say(7001, "alert me when reliance falls below ₹1,200", options);
+  await say(7002, "alert reliance above 1250", options); // another user
+  await say(7001, "/alerts", options);
+  const list = sent.at(-1).text;
+  assert.match(list, /Reliance Industries above ₹1,300/); assert.match(list, /Reliance Industries below ₹1,200/); assert.doesNotMatch(list, /1,250/);
+  const [first] = await store.listAlerts(7001);
+  await say(7002, `/delalert ${first.id}`, options); // cannot delete someone else's alert
+  assert.match(sent.at(-1).text, /No active alert/);
+  await say(7001, `/delalert ${first.id}`, options);
+  assert.match(sent.at(-1).text, new RegExp(`Deleted alert #${first.id}`));
+  await say(7001, "/alert clear", options);
+  assert.match(sent.at(-1).text, /Deleted 1 alert/);
+  assert.equal((await store.listAlerts(7001)).length, 0); assert.equal((await store.listAlerts(7002)).length, 1);
+  await store.clearAlerts(7002);
+});
+
+test("price alerts: refuses levels already crossed, far-away levels, unknown stocks and more than 10", async () => {
+  const sent = [], options = alertOptions(sent, 1244);
+  await say(7003, "alert reliance above 1200", options);
+  assert.match(sent.at(-1).text, /already above ₹1,200 \(now ₹1,244\)/);
+  await say(7003, "alert reliance above 5000", options);
+  assert.match(sent.at(-1).text, /very far from the current price/);
+  await say(7003, "alert blahblah above 10", options);
+  assert.match(sent.at(-1).text, /couldn't find/);
+  await say(7003, "/alert", options);
+  assert.match(sent.at(-1).text, /alert RELIANCE above 1300/);
+  for (let i = 0; i < 10; i++) await store.addAlert({ chatId: 7003, symbol: "RELIANCE", providerSymbol: "RELIANCE.NS", name: "Reliance", direction: "above", target: 1300 + i, setPrice: 1244 });
+  const before = sent.length;
+  await processJob({ kind: "update", id: alertUpdate++, chatId: 7003, text: "alert tcs above 9999" }, {}, alertOptions(sent, 9000));
+  assert.match(sent.at(-1).text, /already have 10 alerts/); assert.equal(sent.length, before + 1);
+  await store.clearAlerts(7003);
+});
+
+test("price alerts: checker fires once per crossed alert, only in market hours and only on fresh prices", async () => {
+  const sent = [];
+  let price = 1244;
+  await say(7010, "alert reliance above 1300", alertOptions(sent, 1244));
+  await say(7011, "alert reliance below 1200", alertOptions(sent, 1244));
+  sent.length = 0;
+  const run = async (opts) => {
+    await store.put("quote:RELIANCE.NS", null, 0); // each run sees the new test price, not the 30s cache
+    await processJob({ kind: "price-alerts", at: Date.now() + Math.random() }, {}, opts);
+  };
+
+  await run(alertOptions(sent, () => price)); // nothing crossed
+  assert.equal(sent.length, 0);
+  price = 1305;
+  await run(alertOptions(sent, () => price, { now: new Date("2026-12-16T18:00:00+05:30") })); // after market hours
+  assert.equal(sent.length, 0, "no checks outside market hours");
+  await run(alertOptions(sent, () => price, { now: new Date("2026-12-19T11:00:00+05:30") })); // Saturday
+  assert.equal(sent.length, 0, "no checks on weekends");
+  await run(alertOptions(sent, () => price));
+  assert.equal(sent.length, 1); assert.equal(sent[0].chat_id, 7010);
+  assert.match(sent[0].text, /Price alert/); assert.match(sent[0].text, /now ₹1,305, above your level ₹1,300/);
+  await run(alertOptions(sent, () => price));
+  assert.equal(sent.length, 1, "an alert fires only once");
+  assert.equal((await store.listAlerts(7010)).length, 0); assert.equal((await store.listAlerts(7011)).length, 1);
+  await store.clearAlerts(7011);
+});
+
+test("price alerts: stale quotes never fire and a blocked user does not stop other alerts", async () => {
+  const sent = [];
+  await say(7020, "alert reliance above 1300", alertOptions(sent, 1244));
+  await say(7021, "alert reliance above 1290", alertOptions(sent, 1244));
+  sent.length = 0;
+  await store.put("quote:RELIANCE.NS", null, 0);
+  const stale = alertOptions(sent, 1305);
+  stale.providers.fetchStock = async stock => ({ ...stock, providerSymbol: "RELIANCE.NS", kind: "stock", name: "Reliance", price: 1305, marketTime: MARKET_OPEN.getTime() - 2 * 3600e3, reference: null });
+  await processJob({ kind: "price-alerts", at: Date.now() + 1 }, {}, stale);
+  assert.equal(sent.length, 0, "2-hour-old price must not trigger");
+  await store.put("quote:RELIANCE.NS", null, 0); // drop cached stale quote
+  const blocked = alertOptions(sent, 1305, { telegram: async (method, payload) => { if (payload.chat_id === 7020) throw new TelegramError(403); sent.push(payload); } });
+  await processJob({ kind: "price-alerts", at: Date.now() + 2 }, {}, blocked);
+  assert.deepEqual(sent.map(p => p.chat_id), [7021]);
+  assert.equal((await store.listAlerts(7020)).length, 0, "blocked user's alert is switched off, not retried forever");
 });

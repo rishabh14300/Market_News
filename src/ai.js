@@ -137,6 +137,41 @@ If there are no stock-specific headlines for a section, write "No clear stock tr
   return ask(prompt, "medium", env);
 }
 
+/**
+ * Bull vs bear debate for one stock/index: two AI analysts argue opposite sides
+ * from the same verified report, then a third call judges the debate.
+ * `report` is the plain-text stock report (price, quote time, matching news, levels).
+ */
+export async function writeStockDebate({ report }, env = process.env) {
+  const rules = `Use ONLY the facts in the report below (price, support/resistance, buy/sell levels, news). Never invent news, numbers, results, targets or ratings. If there is no news, base it on the price levels.
+Write in very simple English a beginner understands. No jargon. Exactly 2 bullet lines starting with "•", each under 90 characters.
+
+REPORT:
+${report}`;
+
+  const [bull, bear] = await Promise.all([
+    ask(`You are the BULL in a debate. Give the 2 best honest reasons this stock/index could go UP soon.\n\n${rules}`, "low", env),
+    ask(`You are the BEAR in a debate. Give the 2 best honest reasons this stock/index could go DOWN soon.\n\n${rules}`, "low", env),
+  ]);
+  if (!bull || !bear) throw new Error("empty debate side");
+
+  const verdict = await ask(`You are the neutral judge of this bull vs bear debate. Decide which side the report's facts support more.
+Reply in very simple English, exactly 2 lines, no bullets:
+Line 1: "Verdict: Bullish", "Verdict: Bearish" or "Verdict: Neutral", then " (Low/Medium/High confidence)".
+Line 2: One short sentence why (under 110 characters).
+
+BULL:
+${bull}
+
+BEAR:
+${bear}
+
+REPORT:
+${report}`, "medium", env);
+
+  return `⚔️ Bull vs Bear\n🐂 Why it may go up\n${bull}\n🐻 Why it may go down\n${bear}\n⚖️ ${verdict}`;
+}
+
 /** Returns alert text, or null if the AI judges nothing is truly market-moving. */
 export async function writeAlert({ candidates, moves, pricesText }, env = process.env) {
   const prompt = `You are deciding whether to send an INSTANT alert to a trader's phone. Only alert for news that is likely to move Indian indices / F&O, US indices, crypto, gold or silver meaningfully TODAY (e.g. RBI/Fed decisions, SEBI F&O rule changes, war/geopolitical shocks, crashes, big policy or tariff moves, major stock-specific events in large F&O stocks, big crypto hacks/ETF decisions). Routine news, opinion pieces, previews and small moves are NOT alerts.
