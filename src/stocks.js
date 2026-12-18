@@ -23,7 +23,7 @@ const RAW = [
   ["TRENT", "Trent", ""], ["BEL", "Bharat Electronics", ""], ["JIOFIN", "Jio Financial Services", "jio financial|jio finance"],
   ["ETERNAL", "Eternal (Zomato)", "zomato|eternal ltd"], ["TMPV", "Tata Motors", "tata motors|tatamotors|tata motor"],
   ["HDFCAMC", "HDFC AMC", ""], ["ICICIGI", "ICICI Lombard", ""], ["SBICARD", "SBI Card", "sbi cards"],
-  ["BANKBARODA", "Bank of Baroda", ""], ["PNB", "Punjab National Bank", ""], ["CANBK", "Canara Bank", ""],
+  ["BANKBARODA", "Bank of Baroda", ""], ["BANKINDIA", "Bank of India", "boi"], ["PNB", "Punjab National Bank", ""], ["CANBK", "Canara Bank", ""],
   ["UNIONBANK", "Union Bank of India", "union bank"], ["INDIANB", "Indian Bank", ""], ["FEDERALBNK", "Federal Bank", ""],
   ["IDFCFIRSTB", "IDFC First Bank", "idfc first|idfc bank"], ["AUBANK", "AU Small Finance Bank", "au bank"],
   ["BANDHANBNK", "Bandhan Bank", "bandhan"], ["YESBANK", "Yes Bank", ""], ["RBLBANK", "RBL Bank", ""],
@@ -90,6 +90,8 @@ export const FNO_STOCKS = RAW.map(([symbol, name, extra]) => {
   // Tickers that are also ordinary words ("BSE" the exchange, "SAIL" the verb) count only when the headline
   // uses them as a company: "BSE raises options fees", "BSE shares jump", "SAIL's Q3 profit".
   if (NOT_ALIASES.has(ticker) && ticker !== "oil") words.push(`\\b${ticker}(?:'s)?\\s+(?:shares?|stock|scrip|ltd|limited|raises?|hikes?|cuts?|revises?|announces?|reports?|posts?|q[1-4]|board|bags?|wins?|signs?|launches?|acquires?|plans?|declares?|approves?)\\b`);
+  // "Bank of India" is also the end of "Union/State/Central Bank of India".
+  if (symbol === "BANKINDIA") words.splice(0, words.length, "(?<!\\b(?:union|state|central) )\\bbank of india\\b", "\\bbankindia\\b");
   const pattern = words.length ? new RegExp(words.join("|"), "i") : /(?!)/;
   return { symbol, name, aliases: list, pattern };
 });

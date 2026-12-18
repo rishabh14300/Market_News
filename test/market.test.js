@@ -114,7 +114,7 @@ test("indicators: trend, RSI, 52-week range and volume in plain words", () => {
 test("~200 F&O stocks are recognised by ticker, name and nickname", () => {
   assert.ok(STOCKS.length >= 180);
   for (const [text, symbol] of [["zomato target", "ETERNAL"], ["when to buy tata motors", "TMPV"], ["adani", "ADANIENT"], ["vodafone idea support", "IDEA"],
-    ["hdfc life", "HDFCLIFE"], ["sbi card", "SBICARD"], ["bajaj auto", "BAJAJ-AUTO"], ["muthot finance", "MUTHOOTFIN"], ["fin nifty view", "NIFTY_FIN_SERVICE.NS"], ["M&M", "M&M"]]) {
+    ["hdfc life", "HDFCLIFE"], ["sbi card", "SBICARD"], ["bajaj auto", "BAJAJ-AUTO"], ["muthot finance", "MUTHOOTFIN"], ["fin nifty view", "NIFTY_FIN_SERVICE.NS"], ["bank of india", "BANKINDIA"], ["union bank of india", "UNIONBANK"], ["M&M", "M&M"]]) {
     assert.equal(parseMarketRequest(text)?.stock?.symbol, symbol, text);
   }
   // Tickers that are everyday words are not matched on their own.
