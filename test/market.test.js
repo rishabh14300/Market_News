@@ -111,14 +111,20 @@ test("indicators: trend, RSI, 52-week range and volume in plain words", () => {
   assert.match(describeIndicators(computeIndicators(down, 170, now), 170).join("\n"), /📉 Trend: Downtrend[\s\S]*oversold, may bounce[\s\S]*near the low/);
 });
 
-test("~200 F&O stocks are recognised by ticker, name and nickname", () => {
+test("~200 F&O stocks are recognised by ticker, name and nickname", async () => {
   assert.ok(STOCKS.length >= 180);
   for (const [text, symbol] of [["zomato target", "ETERNAL"], ["when to buy tata motors", "TMPV"], ["adani", "ADANIENT"], ["vodafone idea support", "IDEA"],
-    ["hdfc life", "HDFCLIFE"], ["sbi card", "SBICARD"], ["bajaj auto", "BAJAJ-AUTO"], ["muthot finance", "MUTHOOTFIN"], ["fin nifty view", "NIFTY_FIN_SERVICE.NS"], ["bank of india", "BANKINDIA"], ["union bank of india", "UNIONBANK"], ["M&M", "M&M"]]) {
+    ["hdfc life", "HDFCLIFE"], ["sbi card", "SBICARD"], ["bajaj auto", "BAJAJ-AUTO"], ["muthot finance", "MUTHOOTFIN"], ["fin nifty view", "NIFTY_FIN_SERVICE.NS"], ["bank of india", "BANKINDIA"], ["union bank of india", "UNIONBANK"],
+    ["swiggy", "SWIGGY"], ["ltimindtree", "LTM"], ["bank of maharashtra", "MAHABANK"], ["icici pru life", "ICICILIFE"], ["max life", "MFSL"], ["irctc", "IRCTC"], ["M&M", "M&M"]]) {
     assert.equal(parseMarketRequest(text)?.stock?.symbol, symbol, text);
   }
   // Tickers that are everyday words are not matched on their own.
   for (const text of ["i have an idea", "oil prices today", "persistent selling by fii", "set sail", "what to buy today"]) assert.equal(parseMarketRequest(text), null, text);
+  // F&O-only list (from NSE's Dec 2026 fo_mktlots.csv) excludes stocks that left F&O but keeps them askable.
+  const { FNO_ONLY } = await import("../src/market.js");
+  assert.ok(FNO_ONLY.length >= 217);
+  assert.equal(FNO_ONLY.some(s => s.symbol === "IRCTC"), false);
+  for (const text of ["I have amber alert today", "LTM revenue grew 10%", "the cub reporter"]) assert.equal(parseMarketRequest(text), null, text);
   // Every entry is usable for headline matching.
   assert.ok(STOCKS.every(stock => stock.pattern instanceof RegExp && stock.aliases.length));
   assert.ok(STOCKS.find(s => s.symbol === "ETERNAL").pattern.test("Zomato shares jump 5%"));

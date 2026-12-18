@@ -1,7 +1,7 @@
 import { Store } from "./store.js";
 import { MENU, splitMessage, telegram } from "./telegram.js";
 import { isGreeting, scheduleAt } from "../automation.js";
-import { fetchStock, formatStockReport, formatTrends, parseMarketRequest, resolveStock, STOCKS } from "../market.js";
+import { fetchStock, formatStockReport, formatTrends, parseMarketRequest, resolveStock, STOCKS, FNO_ONLY } from "../market.js";
 import { fetchNews, isUrgentCandidate, searchNews, storyKey, urgencyScore } from "../news.js";
 import { fetchMoves, formatDayMovers, formatMovers, formatPreOpenNews, isBigMove, isStockNews, matchStock, moveStep, stockNewsScore } from "../movers.js";
 import { fetchPrices, formatSnapshot, pricesForPrompt } from "../prices.js";
@@ -70,11 +70,11 @@ export function createService(env, overrides = {}) {
       if (edition === "morning") {
         // Company news since yesterday's close (~17 hours), mapped to F&O stocks.
         const headlines = Object.values(allNews).flat().filter(item => item.published && new Date(item.published).getTime() >= now().getTime() - 17 * 3600e3);
-        dayMovers = formatPreOpenNews(headlines, STOCKS);
+        dayMovers = formatPreOpenNews(headlines, FNO_ONLY);
       }
       if (edition === "evening") {
         const headlines = Object.values(allNews).flat().filter(item => item.published && new Date(item.published).getTime() >= now().getTime() - 18 * 3600e3);
-        dayMovers = formatDayMovers(await store.get(`day-moves:${date}`), headlines, STOCKS);
+        dayMovers = formatDayMovers(await store.get(`day-moves:${date}`), headlines, FNO_ONLY);
       }
       return `${edition === "morning" ? "🌅 MORNING" : "🌆 EVENING"} MARKET BRIEF\nGenerated ${label(now())} IST\nLate editions use data available at generation time.\n\n${formatSnapshot(snapshot)}\n\n${body}${dayMovers ? `\n\n${dayMovers}` : ""}${DISCLAIMER}`;
     }));
@@ -161,7 +161,7 @@ export function createService(env, overrides = {}) {
     const state = await store.get(`alerts:${date}`) || { sentKeys: {}, moves: {}, count: 0 };
     state.stocks ||= {};
     state.unexplained ||= {};
-    const [allNews, moves] = await Promise.all([news(), providers.fetchMoves(STOCKS)]);
+    const [allNews, moves] = await Promise.all([news(), providers.fetchMoves(FNO_ONLY)]);
     const t = now().getTime();
     // Save today's closing-ish moves for the evening brief's "Today's F&O movers" (only fresh quotes count).
     const today = moves.filter(m => t - m.time < 30 * 60e3 && Number.isFinite(m.changePct));
@@ -188,7 +188,7 @@ export function createService(env, overrides = {}) {
     const stockNews = [];
     for (const item of headlines.filter(item => item.published && t - item.published.getTime() >= 0 && t - item.published.getTime() < ALERT_LOOKBACK_MIN * 60e3 && isStockNews(item))
       .sort((a, b) => stockNewsScore(b) - stockNewsScore(a))) {
-      const stock = matchStock(item, STOCKS);
+      const stock = matchStock(item, FNO_ONLY);
       if (!stock || moving.has(stock.symbol) || state.stocks[stock.symbol] || state.sentKeys[storyKey(item.title)] || stockNews.some(n => n.stock.symbol === stock.symbol)) continue;
       stockNews.push({ stock, item });
       if (stockNews.length === 3) break;

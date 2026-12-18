@@ -20,6 +20,8 @@ const CORE_STOCKS = [
   { symbol: "TATASTEEL", name: "Tata Steel", aliases: ["tata steel", "tatasteel"], pattern: /\btata steel\b|\btatasteel\b/i },
 ];
 export const STOCKS = [...CORE_STOCKS, ...FNO_STOCKS.filter(stock => !CORE_STOCKS.some(core => core.symbol === stock.symbol))];
+// Only stocks currently in NSE F&O: used by the mover scan, pre-open list and evening movers.
+export const FNO_ONLY = STOCKS.filter(stock => stock.fno !== false);
 const INDICES = [
   { symbol: "^NSEI", providerSymbol: "^NSEI", name: "Nifty 50", kind: "index", aliases: ["nifty", "nifty 50", "nifty50"] },
   { symbol: "^NSEBANK", providerSymbol: "^NSEBANK", name: "Bank Nifty", kind: "index", aliases: ["bank nifty", "banknifty", "nifty bank"] },

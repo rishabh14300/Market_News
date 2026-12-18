@@ -70,10 +70,29 @@ const RAW = [
   ["APLAPOLLO", "APL Apollo", ""], ["ASTRAL", "Astral", ""], ["SUPREMEIND", "Supreme Industries", ""],
   ["KALYANKJIL", "Kalyan Jewellers", ""], ["MAZDOCK", "Mazagon Dock", "mazagon"], ["BDL", "Bharat Dynamics", ""],
   ["SOLARINDS", "Solar Industries", ""], ["HUDCO", "HUDCO", ""], ["NBCC", "NBCC", ""], ["PATANJALI", "Patanjali Foods", "patanjali"],
+  // Added after checking NSE's official list (fo_mktlots.csv, Dec 2026).
+  ["360ONE", "360 ONE WAM", "360 one|360one wam|iifl wealth"], ["AMBER", "Amber Enterprises", ""], ["ANANDRATHI", "Anand Rathi Wealth", "anand rathi"],
+  ["ACUTAAS", "Acutaas Chemicals", "ami organics"], ["BLUESTARCO", "Blue Star", "bluestar"], ["APARINDS", "Apar Industries", "apar"],
+  ["CROMPTON", "Crompton Greaves Consumer", "crompton|crompton greaves"], ["COCHINSHIP", "Cochin Shipyard", "cochin ship"],
+  ["CUB", "City Union Bank", "city union"], ["GVT&D", "GE Vernova T&D India", "ge vernova|ge t&d|ge vernova t&d"],
+  ["HYUNDAI", "Hyundai Motor India", "hyundai|hyundai india"], ["KAYNES", "Kaynes Technology", "kaynes"], ["ATHERENERG", "Ather Energy", "ather"],
+  ["PGEL", "PG Electroplast", ""], ["PNBHOUSING", "PNB Housing Finance", "pnb housing"], ["PREMIERENE", "Premier Energies", ""],
+  ["SONACOMS", "Sona BLW Precision", "sona comstar|sona blw"], ["SWIGGY", "Swiggy", "instamart"], ["UNOMINDA", "Uno Minda", ""],
+  ["ICICILIFE", "ICICI Prudential Life", "icici pru life|icici prudential life|icici life|icicipruli"], ["VMM", "Vishal Mega Mart", ""],
+  ["WAAREEENER", "Waaree Energies", "waaree"], ["GODFRYPHLP", "Godfrey Phillips", "godfrey"], ["RADICO", "Radico Khaitan", ""],
+  ["INDHOTEL", "Indian Hotels", "ihcl|taj hotels"], ["MAHABANK", "Bank of Maharashtra", "maha bank"], ["ENRIN", "Siemens Energy India", "siemens energy"],
+  ["MOTILALOFS", "Motilal Oswal", "motilal"], ["NAM-INDIA", "Nippon Life India AMC", "nippon life|nippon amc|nippon india amc"],
+  ["KARURVYSYA", "Karur Vysya Bank", "karur vysya|kvb"], ["KFINTECH", "KFin Technologies", "kfin"], ["LTM", "LTIMindtree", "lti mindtree|ltim"],
+  ["SAGILITY", "Sagility", "sagility india"], ["UJJIVANSFB", "Ujjivan Small Finance Bank", "ujjivan"], ["POWERINDIA", "Hitachi Energy India", "hitachi energy"],
+  ["SYRMA", "Syrma SGS", "syrma sgs"], ["FORCEMOT", "Force Motors", ""], ["DATAPATTNS", "Data Patterns", ""], ["MFSL", "Max Financial Services", "max financial|max life|axis max life"],
 ];
 
+// Well-known stocks that left NSE F&O. Users can still ask about them, but F&O scans and lists skip them.
+export const NOT_IN_FNO = new Set(["TATACOMM", "TATACHEM", "IGL", "MGL", "IRCTC", "TORNTPOWER", "M&MFIN", "MRF", "BALKRISIND", "APOLLOTYRE",
+  "EXIDEIND", "ESCORTS", "ACC", "DALBHARAT", "JKCEMENT", "BERGEPAINT", "LALPATHLAB", "IEX", "DEEPAKNTR", "CHAMBLFERT", "HUDCO"]);
+
 // Tickers that are everyday words: only their longer aliases ("oil india", "vodafone idea") are used.
-const NOT_ALIASES = new Set(["oil", "idea", "sail", "eternal", "mankind", "escorts", "prestige", "persistent", "bse", "cams", "kalyan"]);
+const NOT_ALIASES = new Set(["oil", "idea", "sail", "eternal", "mankind", "escorts", "prestige", "persistent", "bse", "cams", "kalyan", "amber", "cub", "ltm"]);
 
 const cleanName = name => name.toLowerCase().replace(/\([^)]*\)/g, " ").replace(/'/g, "").replace(/\s+/g, " ").trim();
 const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -93,5 +112,5 @@ export const FNO_STOCKS = RAW.map(([symbol, name, extra]) => {
   // "Bank of India" is also the end of "Union/State/Central Bank of India".
   if (symbol === "BANKINDIA") words.splice(0, words.length, "(?<!\\b(?:union|state|central) )\\bbank of india\\b", "\\bbankindia\\b");
   const pattern = words.length ? new RegExp(words.join("|"), "i") : /(?!)/;
-  return { symbol, name, aliases: list, pattern };
+  return { symbol, name, aliases: list, pattern, fno: !NOT_IN_FNO.has(symbol) };
 });
