@@ -393,3 +393,36 @@ test("movers scan saves today's moves for the evening brief even after the daily
   assert.deepEqual(Object.keys(saved[0]).sort(), ["changePct", "name", "price", "symbol"]);
   await store.put(`alerts:${date}`, null, 0);
 });
+
+test("movers: a move sent without news gets a follow-up once the reason is published; morning brief lists pre-open stock news", async () => {
+  const { STOCKS } = await import("../src/market.js");
+  const bse = STOCKS.find(s => s.symbol === "BSE");
+  const date = scheduleAt(new Date("2026-12-18T09:50:00+05:30")).date;
+  await store.put(`alerts:${date}`, null, 0); await store.put("news:v1", null, 0);
+  const sent = [], queries = [];
+  let feed = [];
+  const at = time => ({
+    store, now: () => new Date(`2026-12-18T${time}:00+05:30`), telegram: async (method, payload) => sent.push(payload),
+    providers: { fetchNews: async () => ({ india: feed }), fetchPrices: async () => [], fetchStock: async () => ({ indicators: {} }),
+      fetchMoves: async () => [{ stock: bse, price: 4154.7, changePct: 5.1, time: new Date(`2026-12-18T${time}:00+05:30`).getTime() - 60e3 }],
+      searchNews: async query => { queries.push(query); return []; } },
+  });
+  await processJob({ kind: "movers", at: Date.now() + 11, chatId: 99 }, { BROADCASTS_ENABLED: "true" }, at("09:50"));
+  assert.match(sent.at(-1).text, /BSE Ltd \+5\.1%[\s\S]*No news found yet/);
+  assert.equal(queries[0], '"BSE Ltd" OR "BSE shares"');
+  // 10:00: the explanation is now in the feed.
+  await store.put("news:v1", null, 0);
+  feed = [{ category: "india", source: "Business Upturn", title: "Why are BSE shares rallying over 5% today? Explained", summary: "", published: "2026-12-18T04:28:45Z" }];
+  await processJob({ kind: "movers", at: Date.now() + 12, chatId: 99 }, { BROADCASTS_ENABLED: "true" }, at("10:00"));
+  assert.equal(sent.length, 2);
+  assert.match(sent[1].text, /^🔎 Reason found for earlier move\n• BSE Ltd \(\+5\.1% earlier\): Why are BSE shares rallying over 5% today\? Explained \(Business Upturn\)/);
+  assert.doesNotMatch(sent[1].text, /Big F&O mover/, "the same move is not re-sent");
+  await processJob({ kind: "movers", at: Date.now() + 13, chatId: 99 }, { BROADCASTS_ENABLED: "true" }, at("10:10"));
+  assert.equal(sent.length, 2, "reason is sent only once");
+  // Next morning-style brief: evening-before company news shows in the pre-open list.
+  await store.put("news:v1", null, 0);
+  feed = [{ category: "india", source: "Business Standard", title: "BSE raises options transaction fees to match NSE, cuts cash segment charges", summary: "", published: "2026-12-17T14:15:00Z" }];
+  await processJob({ kind: "digest", date, edition: "morning", chatId: 99 }, {}, at("08:45"));
+  assert.match(sent.at(-1).text, /📌 F&O STOCKS IN THE NEWS BEFORE OPEN\n• BSE Ltd: BSE raises options transaction fees/);
+  await store.put(`alerts:${date}`, null, 0);
+});

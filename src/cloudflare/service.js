@@ -3,7 +3,7 @@ import { MENU, splitMessage, telegram } from "./telegram.js";
 import { isGreeting, scheduleAt } from "../automation.js";
 import { fetchStock, formatStockReport, formatTrends, parseMarketRequest, resolveStock, STOCKS } from "../market.js";
 import { fetchNews, isUrgentCandidate, searchNews, storyKey, urgencyScore } from "../news.js";
-import { fetchMoves, formatDayMovers, formatMovers, isBigMove, isStockNews, matchStock, moveStep, stockNewsScore } from "../movers.js";
+import { fetchMoves, formatDayMovers, formatMovers, formatPreOpenNews, isBigMove, isStockNews, matchStock, moveStep, stockNewsScore } from "../movers.js";
 import { fetchPrices, formatSnapshot, pricesForPrompt } from "../prices.js";
 import { aiEnabled, writeDigest, writeAlert, writeStockDebate } from "../ai.js";
 import { MAX_ALERTS_PER_DAY, ALERT_LOOKBACK_MIN, TIMEZONE } from "../config.js";
@@ -34,7 +34,7 @@ export function createService(env, overrides = {}) {
     return pending.get(key);
   }
   async function news() {
-    return cached("news:v1", 180, () => providers.fetchNews({ since: new Date(now().getTime() - 24 * 3600e3), perCategory: 80 }));
+    return cached("news:v1", 180, () => providers.fetchNews({ since: new Date(now().getTime() - 24 * 3600e3), perCategory: 200 })); // enough to keep last evening's company news for the morning brief
   }
   async function prices() {
     const values = await cached("prices:v1", 60, providers.fetchPrices);
@@ -67,6 +67,11 @@ export function createService(env, overrides = {}) {
       }
       body ||= Object.entries(recent).map(([category, items]) => `${category.toUpperCase()}\n${items.slice(0, 5).map(item => `• ${item.title}`).join("\n") || "No fresh headlines available."}`).join("\n\n");
       let dayMovers = "";
+      if (edition === "morning") {
+        // Company news since yesterday's close (~17 hours), mapped to F&O stocks.
+        const headlines = Object.values(allNews).flat().filter(item => item.published && new Date(item.published).getTime() >= now().getTime() - 17 * 3600e3);
+        dayMovers = formatPreOpenNews(headlines, STOCKS);
+      }
       if (edition === "evening") {
         const headlines = Object.values(allNews).flat().filter(item => item.published && new Date(item.published).getTime() >= now().getTime() - 18 * 3600e3);
         dayMovers = formatDayMovers(await store.get(`day-moves:${date}`), headlines, STOCKS);
@@ -146,12 +151,16 @@ export function createService(env, overrides = {}) {
     return ist.getDay() !== 0 && ist.getDay() !== 6 && minutes >= from && minutes <= to;
   }
 
+  // "BSE Ltd" OR "BSE shares": news often uses the short name, not the full company name.
+  const stockQuery = stock => `"${stock.name}" OR "${stock.symbol.replace(/-/g, " ")} shares"`;
+
   /** Big single-stock moves (±5%) across F&O stocks, with the news that explains them, plus important stock news. */
   async function movers(chatId) {
     if (!marketOpen(9 * 60 + 20)) return;
     const date = scheduleAt(now()).date;
     const state = await store.get(`alerts:${date}`) || { sentKeys: {}, moves: {}, count: 0 };
     state.stocks ||= {};
+    state.unexplained ||= {};
     const [allNews, moves] = await Promise.all([news(), providers.fetchMoves(STOCKS)]);
     const t = now().getTime();
     // Save today's closing-ish moves for the evening brief's "Today's F&O movers" (only fresh quotes count).
@@ -167,7 +176,7 @@ export function createService(env, overrides = {}) {
       const about = item => m.stock.pattern?.test(item.title) && item.published && item.published >= since && !used.has(storyKey(item.title));
       let hits = headlines.filter(about);
       if (!hits.length) {
-        try { hits = (await providers.searchNews(`"${m.stock.name}"`, { since })).filter(about); } catch { hits = []; }
+        try { hits = (await providers.searchNews(stockQuery(m.stock), { since })).filter(about); } catch { hits = []; }
       }
       const seen = new Set();
       m.headlines = hits.sort((a, b) => stockNewsScore(b) - stockNewsScore(a) || b.published - a.published)
@@ -184,12 +193,34 @@ export function createService(env, overrides = {}) {
       stockNews.push({ stock, item });
       if (stockNews.length === 3) break;
     }
-    if (!big.length && !stockNews.length) return;
-    const text = formatMovers({ movers: big, stockNews });
-    const identity = [...big.map(m => `${m.stock.symbol}:${moveStep(m.changePct)}`), ...stockNews.map(n => storyKey(n.item.title))].sort().join("|");
+    // Movers sent earlier with "No news found": send the reason once it is published (search at most 3 times each).
+    const reasons = [];
+    for (const [symbol, info] of Object.entries(state.unexplained)) {
+      const stock = STOCKS.find(s => s.symbol === symbol);
+      if (!stock || moving.has(symbol)) continue;
+      const about = item => stock.pattern?.test(item.title) && item.published && item.published >= since;
+      let hits = headlines.filter(about);
+      if (!hits.length && (info.searches || 0) < 3) {
+        info.searches = (info.searches || 0) + 1;
+        try { hits = (await providers.searchNews(stockQuery(stock), { since })).filter(about); } catch { hits = []; }
+      }
+      if (!hits.length) continue;
+      const best = hits.sort((a, b) => stockNewsScore(b) - stockNewsScore(a) || b.published - a.published)[0];
+      reasons.push({ stock, changePct: info.changePct, item: best });
+      delete state.unexplained[symbol];
+      if (reasons.length === 2) break;
+    }
+    if (!big.length && !stockNews.length && !reasons.length) { await store.put(`alerts:${date}`, state, 2 * 24 * 3600); return; }
+    const text = formatMovers({ movers: big, stockNews, reasons });
+    const identity = [...big.map(m => `${m.stock.symbol}:${moveStep(m.changePct)}`), ...stockNews.map(n => storyKey(n.item.title)), ...reasons.map(r => `why:${r.stock.symbol}`)].sort().join("|");
     await send(`movers:${date}:${await hash(identity)}`, chatId, async () => `${text}\n\n🕒 ${label(now())} IST${DISCLAIMER}`);
     state.count++;
-    for (const m of big) { state.moves[`stock:${m.stock.symbol}:${moveStep(m.changePct)}`] = true; for (const h of m.headlines) state.sentKeys[storyKey(h.title)] = true; }
+    for (const m of big) {
+      state.moves[`stock:${m.stock.symbol}:${moveStep(m.changePct)}`] = true;
+      for (const h of m.headlines) state.sentKeys[storyKey(h.title)] = true;
+      if (!m.headlines.length) state.unexplained[m.stock.symbol] = { changePct: m.changePct };
+    }
+    for (const r of reasons) state.sentKeys[storyKey(r.item.title)] = true;
     for (const { stock, item } of stockNews) { state.stocks[stock.symbol] = true; state.sentKeys[storyKey(item.title)] = true; }
     await store.put(`alerts:${date}`, state, 2 * 24 * 3600);
   }

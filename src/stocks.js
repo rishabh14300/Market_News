@@ -85,8 +85,11 @@ export const FNO_STOCKS = RAW.map(([symbol, name, extra]) => {
   for (const word of NOT_ALIASES) aliases.delete(word);
   const list = [...aliases];
   if (!list.length) throw new Error(`${symbol} has no usable aliases`); // an empty list would match every headline
-  // Headline matching: names/aliases of 3+ characters as whole words.
-  const words = list.filter(alias => alias.length >= 3).map(alias => `\\b${escape(alias)}\\b`);
+  // Headline matching: names/aliases of 3+ characters as whole words ("bse share" also matches "BSE shares").
+  const words = list.filter(alias => alias.length >= 3).map(alias => `\\b${escape(alias)}s?\\b`);
+  // Tickers that are also ordinary words ("BSE" the exchange, "SAIL" the verb) count only when the headline
+  // uses them as a company: "BSE raises options fees", "BSE shares jump", "SAIL's Q3 profit".
+  if (NOT_ALIASES.has(ticker) && ticker !== "oil") words.push(`\\b${ticker}(?:'s)?\\s+(?:shares?|stock|scrip|ltd|limited|raises?|hikes?|cuts?|revises?|announces?|reports?|posts?|q[1-4]|board|bags?|wins?|signs?|launches?|acquires?|plans?|declares?|approves?)\\b`);
   const pattern = words.length ? new RegExp(words.join("|"), "i") : /(?!)/;
   return { symbol, name, aliases: list, pattern };
 });

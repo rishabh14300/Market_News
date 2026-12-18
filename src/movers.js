@@ -1,5 +1,5 @@
 // Big single-stock moves in F&O names, explained with matching headlines.
-import { STOCK_EVENT_KEYWORDS, STOCK_NEWS_SCORE, MOVER_PCT } from "./config.js";
+import { STOCK_EVENT_KEYWORDS, STOCK_NEWS_SCORE, MOVER_PCT, PREOPEN_NEWS_SCORE } from "./config.js";
 
 const SPARK = "https://query1.finance.yahoo.com/v8/finance/spark";
 const yahooSymbol = stock => stock.providerSymbol || `${stock.symbol}.NS`;
@@ -27,8 +27,12 @@ export async function fetchMoves(stocks, { fetchImpl = fetch, batch = 20 } = {})
   return out;
 }
 
+// Roundups mention several companies; the first name in them is often not the story.
+const ROUNDUP = /\b(stocks? to (watch|buy|sell)|buzzing stocks|stocks in (focus|news)|top (gainers|losers)|market wrap|hot stocks|trade setup)\b/i;
+
 /** How strongly a headline signals a stock-specific, price-moving event. */
 export function stockNewsScore(item) {
+  if (ROUNDUP.test(item.title)) return 0;
   const text = `${item.title} ${item.summary || ""}`;
   return STOCK_EVENT_KEYWORDS.reduce((score, [re, weight]) => (re.test(text) ? score + weight : score), 0);
 }
@@ -45,8 +49,13 @@ const pct = n => `${n > 0 ? "+" : "−"}${Math.abs(n).toFixed(1)}%`;
  * movers: [{ stock, price, changePct, volumeRatio?, headlines: [{title, source}] }]
  * stockNews: [{ stock, item }] — important stock news without a big move (yet).
  */
-export function formatMovers({ movers = [], stockNews = [] }) {
+export function formatMovers({ movers = [], stockNews = [], reasons = [] }) {
   const lines = [];
+  if (reasons.length) {
+    lines.push("🔎 Reason found for earlier move");
+    for (const r of reasons) lines.push(`• ${r.stock.name} (${pct(r.changePct)} earlier): ${r.item.title} (${r.item.source})`);
+  }
+  if (lines.length && (movers.length || stockNews.length)) lines.push("");
   if (movers.length) {
     lines.push(movers.length === 1 ? "🚀 Big F&O mover" : "🚀 Big F&O movers");
     for (const m of movers) {
@@ -88,6 +97,26 @@ export function formatDayMovers(moves, headlines, stocks, count = 5) {
   if (up.length) lines.push("📈 Top gainers", ...up.map(line));
   if (down.length) lines.push("📉 Top losers", ...down.map(line));
   return lines.length > 1 ? lines.join("\n") : "";
+}
+
+/**
+ * Morning-brief section: F&O stocks with company-specific news since yesterday's close,
+ * so a gap at 9:15 (like BSE after its evening fee announcement) is flagged before it happens.
+ */
+export function formatPreOpenNews(headlines, stocks, count = 6) {
+  const picks = [];
+  const scored = headlines.map(item => ({ item, score: stockNewsScore(item) })).filter(x => x.score >= PREOPEN_NEWS_SCORE)
+    .sort((a, b) => b.score - a.score || new Date(b.item.published) - new Date(a.item.published));
+  for (const { item } of scored) {
+    const stock = matchStock(item, stocks);
+    if (!stock || picks.some(p => p.stock.symbol === stock.symbol)) continue;
+    picks.push({ stock, item });
+    if (picks.length === count) break;
+  }
+  if (!picks.length) return "";
+  const short = t => (t.length > 110 ? `${t.slice(0, 107).trimEnd()}…` : t);
+  return ["📌 F&O STOCKS IN THE NEWS BEFORE OPEN", ...picks.map(({ stock, item }) => `• ${stock.name}: ${short(item.title)} (${item.source})`),
+    "These can open with a gap. News is often priced in at 9:15, so wait for the first 15 minutes before acting."].join("\n");
 }
 
 export const isBigMove = changePct => Math.abs(changePct) >= MOVER_PCT;

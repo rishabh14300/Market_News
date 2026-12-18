@@ -62,6 +62,8 @@ export const URGENT_SCORE = 3;
 export const MOVER_PCT = 5;
 // Headlines about one F&O stock scoring at least this are sent even before the price moves.
 export const STOCK_NEWS_SCORE = 3;
+// Lower bar for the morning brief's once-a-day "F&O stocks in the news before open" list.
+export const PREOPEN_NEWS_SCORE = 2;
 export const STOCK_EVENT_KEYWORDS = [
   [/\b(us ?fda|usfda)\b/i, 2],
   [/\b(approv(al|es|ed)|warning letter|import alert|form 483|eir|observations?)\b/i, 1],
@@ -74,9 +76,12 @@ export const STOCK_EVENT_KEYWORDS = [
   [/\b(block deal|bulk deal|stake sale|sells? stake|offloads?|pledge)\b/i, 2],
   [/\b(acquisition|acquires?|merger|demerger|buyback|open offer|delist)/i, 2],
   [/\b(raid|fraud|probe|searches|show[- ]cause|resigns?|resignation)\b/i, 2],
-  [/\b(surges?|jumps?|soars?|rall(y|ies)|zooms?|skyrockets?|slumps?|plunges?|tanks?|crash(es)?|tumbles?|sinks?)\b[^.]{0,30}?\b([5-9]|[1-9]\d)(\.\d+)?\s?(%|per ?cent)/i, 3],
+  [/\b(surges?|surging|jumps?|jumping|soars?|soaring|rall(y|ies|ying)|zooms?|skyrockets?|slumps?|plunges?|tanks?|crash(es)?|tumbles?|sinks?)\b[^.]{0,30}?\b([5-9]|[1-9]\d)(\.\d+)?\s?(%|per ?cent)/i, 3],
   [/\b(upper|lower) circuit\b/i, 3],
   [/\b(huge|heavy|massive) volumes?\b/i, 1],
+  // Pricing power: a company changing its own fees, charges or prices (e.g. BSE raising options fees).
+  [/\b(raises?|hikes?|cuts?|revises?|increases?|slashes?)\b.{0,40}\b(fees?|charges|(?<!target )prices?|tariffs?|rates)\b/i, 2],
+  [/\b(transaction (charges|fees)|trading (charges|fees)|price hike|tariff hike|fee hike)\b/i, 1],
 ];
 
 export const URGENT_KEYWORDS = [

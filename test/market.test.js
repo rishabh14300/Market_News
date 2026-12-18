@@ -231,3 +231,23 @@ test("evening brief section lists top F&O gainers and losers with a reason line"
   assert.equal(formatDayMovers([], headlines, STOCKS), "");
   assert.equal(formatDayMovers(null, headlines, STOCKS), "");
 });
+
+test("pre-open list catches company news from the evening before (the BSE fee case), not exchange mentions", async () => {
+  const { formatPreOpenNews } = await import("../src/movers.js");
+  const h = (title, source = "BS") => ({ title, source, published: "2026-12-17T14:00:00Z" });
+  const text = formatPreOpenNews([
+    h("BSE raises options transaction fees to match NSE, cuts cash segment charges"),
+    h("BSE Revises Trading Fees From January 1: Will investors have to pay more?"),
+    h("BSE Sensex ends 300 points higher"), h("Stocks listed on BSE and NSE fell today"),
+    h("Airtel hikes mobile tariffs by 15%", "ET"), h("Sensex, Nifty close flat"),
+  ], STOCKS);
+  assert.match(text, /^📌 F&O STOCKS IN THE NEWS BEFORE OPEN\n/);
+  assert.match(text, /• BSE Ltd: BSE raises options transaction fees/);
+  assert.equal((text.match(/BSE Ltd/g) || []).length, 1, "one line per stock");
+  assert.match(text, /• Bharti Airtel: Airtel hikes mobile tariffs/);
+  assert.doesNotMatch(text, /Sensex ends|listed on BSE/);
+  assert.match(text, /wait for the first 15 minutes/);
+  assert.equal(formatPreOpenNews([h("Sensex, Nifty close flat")], STOCKS), "");
+  // "BSE shares" headlines map to BSE Ltd; plural aliases work.
+  assert.equal(STOCKS.find(s => s.symbol === "BSE").pattern.test("Why are BSE shares rallying over 5% today?"), true);
+});
