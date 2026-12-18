@@ -5,7 +5,9 @@
   "compatibility_date": "2026-12-15",
   "workers_dev": true,
   "vars": {
-    "BROADCASTS_ENABLED": "true"
+    "BROADCASTS_ENABLED": "true",
+    // Public channel that receives briefs and alerts (shown to users in /start and /help).
+    "CHANNEL_LINK": "https://t.me/market_news_india1244"
   },
   "triggers": {
     "crons": [
